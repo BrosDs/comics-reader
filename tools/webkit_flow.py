@@ -110,6 +110,8 @@ def private(test: object) -> dict:
 b = Browser(Path(sys.argv[1]))
 b.view.load_uri(SITE)
 b.until("$('.msg button')", "welcome")
+b.until("$('.logo').naturalWidth", "logo")
+b.wait(0.3)
 b.shot("welcome")
 b.js("click('.msg button')")
 b.until("all('.row').some(r => r.textContent.includes('Library'))", "folder choice")

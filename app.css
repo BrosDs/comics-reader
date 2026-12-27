@@ -45,3 +45,5 @@ nav button::before{content:attr(data-i);display:block;font-size:19px;line-height
 #q{font-size:16px}  /* below 16px Safari zooms the page when the field is tapped */
 .doc{max-width:680px;margin:0 auto;padding:20px 20px 48px;height:auto;-webkit-user-select:text;user-select:text}.doc h1{white-space:normal;font-size:24px}.doc h2{margin:28px 0 8px;font-size:16px;color:var(--text)}
 .doc a,.legal a{color:var(--acc)}.doc li{margin:8px 0}.legal{margin-top:40px;font-size:13px}
+.logo{width:112px;border-radius:25px;margin-bottom:14px}.msg h1{color:var(--text);margin-bottom:12px}
+.msg button.pri{color:#121212}
