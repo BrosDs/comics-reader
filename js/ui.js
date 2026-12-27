@@ -16,14 +16,21 @@ export function applyStyles(box){
   box.querySelectorAll("[data-mw]").forEach(e => { e.style.minWidth = e.dataset.mw+"px"; });
 }
 
-/** Question with buttons [label, value, primary]; resolves to null when dismissed. */
-export function ask(text, choices){
+/** True while a question waits for an answer. */
+export const asking = () => $("#ask").classList.contains("on");
+
+/** Question with buttons [label, value, primary]; resolves to null when dismissed. With `field`, the initial value of a
+    text to type, it resolves to [value, text]. */
+export function ask(text, choices, field){
   const box = $("#ask");
-  box.firstElementChild.innerHTML = `<p>${esc(text)}</p>` + choices.map((c, i) => `<button data-c="${i}" class="btn ${c[2] ? "pri" : ""}">${esc(c[0])}</button>`).join("");
+  box.firstElementChild.innerHTML = `<p>${esc(text)}</p>${field === undefined ? "" : '<input class="in" maxlength="300" autocomplete="off">'}` + choices.map((c, i) => `<button data-c="${i}" class="btn ${c[2] ? "pri" : ""}">${esc(c[0])}</button>`).join("");
   box.classList.add("on");
+  const input = box.querySelector("input");
+  if (input){ input.value = field; input.focus(); input.onkeydown = e => { if (e.key === "Enter") box.querySelector(".pri").click(); }; }
   return new Promise(res => { box.onclick = e => {
     const b = e.target.closest("[data-c]");
     if (!b && e.target !== box) return;
-    box.classList.remove("on"); res(b ? choices[b.dataset.c][1] : null);
+    box.classList.remove("on"); input?.blur();
+    res(!b ? null : input ? [choices[b.dataset.c][1], input.value] : choices[b.dataset.c][1]);
   }; });
 }

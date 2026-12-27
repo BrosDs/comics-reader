@@ -42,3 +42,13 @@ test("outbox: progress from before the exchange is sent only where it adds somet
   // the tagged entries win over the copies that another device still has
   const q = P.merge({v:1, series:{}, done:{b:{t:2000, read:true}}}, p); assert.equal(q.done.b.by, b.device);
 });
+test("outbox: state, vote and bookmarks go once, and what the desktop app says then counts", () => {
+  const [p, b] = fresh(), s = {...one, note:{voto:2, segnalibri:[{key:"K/a.cbz", page:3, text:"pc"}]}};
+  assert.deepEqual([P.voteOf(p, s), P.bookmarks(p, s).length], [2, 1]);
+  P.vote(p, s, 3, 1000); O.collect(p, [s], b, P.readInSplash);
+  P.vote(p, s, 5, 2000); P.setState(p, s, "in-pausa", 3000); P.bookmark(p, s, "a", 3, null, 4000); P.bookmark(p, s, "b", 0, "here", 5000);
+  O.collect(p, [s], b, P.readInSplash); assert.equal(O.collect(p, [s], b, P.readInSplash), false);
+  assert.deepEqual(b.events.map(({i, t, id, ...e}) => e), [{e:"v", voto:5}, {e:"s", stato:"in-pausa"}, {e:"b", item:"K/a.cbz", page:3, text:null}, {e:"b", item:"K/b.cbz", page:0, text:"here"}]);
+  assert.deepEqual([P.voteOf(p, s), P.bookmarks(p, s).map(x => x.text)], [5, ["here"]]);
+  P.setBase({done:new Set(), series:{}, acks:{[b.device]:b.last}}); assert.deepEqual([P.voteOf(p, s), P.bookmarks(p, s).map(x => x.text)], [2, ["pc"]]);
+});

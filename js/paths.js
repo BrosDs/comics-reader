@@ -2,7 +2,7 @@
 import {cover} from "./covers.js";
 import {esc} from "./ui.js";
 
-const NAMES = {"da-procurare":"da procurare", "da-leggere":"da leggere", "in-lettura":"in lettura", "in-pari":"in pari", "in-pausa":"in pausa", "letto":"letto", "abbandonato":"abbandonato", "non-in-libreria":"non in libreria"};
+export const NAMES = {"da-procurare":"da procurare", "da-leggere":"da leggere", "in-lettura":"in lettura", "in-pari":"in pari", "in-pausa":"in pausa", "letto":"letto", "abbandonato":"abbandonato", "non-in-libreria":"non in libreria"};
 const wide = matchMedia("(min-width:700px)");
 const COLUMN = () => wide.matches ? 210 : 100, GAP = () => wide.matches ? 44 : 20;  // px, the least width of a lane and the space between two
 const stored = (k, d) => { try{ return JSON.parse(localStorage.getItem(k)) ?? d; }catch{ return d; } };

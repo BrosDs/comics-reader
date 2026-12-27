@@ -5,7 +5,7 @@
    recompute_stato in server.py; receive in phone.py); tools/check_logic.py of the Android app compares the two. */
 const Logic = (() => {
   const DONE = ["letto", "abbandonato"], OWNER = "principale";
-  const PERSONAL = ["stato", "letto_fino_a", "letto_vol", "posizione", "verso", "voto", "visto"];
+  const PERSONAL = ["stato", "letto_fino_a", "letto_vol", "posizione", "verso", "voto", "visto", "segnalibri"];
   const num = x => { const v = parseFloat(x); return isNaN(v) ? 0 : v; };
   const manga = n => n.tipo === "manga";
 
@@ -41,10 +41,24 @@ const Logic = (() => {
     else n.stato = manga(n) && (n.in_corso || num(n.n_mancanti) > 0) ? "in-pari" : "letto";
   }
 
+  /* Text of a bookmark as the PC keeps it. */
+  const tidy = text => [...String(text ?? "").replace(/\s+/g, " ").trim()].slice(0, 300).join("");  // characters
+  function note(n, ev){
+    if (ev.e === "v") n.voto = ev.voto || null;
+    else if (ev.e === "s"){ n.stato = ev.stato; if (ev.stato === "letto") n.posizione = ""; }
+    else {
+      const place = b => n.items.findIndex(i => i.key === b.key), l = (n.segnalibri || []).filter(b => b.key !== ev.item || b.page !== ev.page);
+      if (ev.text !== null) l.push({key:ev.item, page:ev.page, text:tidy(ev.text)});
+      n.segnalibri = l.sort((a, b) => place(a)-place(b) || a.page-b.page);  // a new list: cards share theirs with the snapshot
+    }
+  }
+
   /* Apply one event to a card, in place; `newer` tells that the card was read on the PC after the event. */
   function apply(n, ev, newer = false){
     const pos = String(n.posizione || "");
+    if (ev.e === "v" || ev.e === "b") return note(n, ev);
     if (newer && ev.e !== "f") return;  // only a finished volume still counts
+    if (ev.e === "s") return note(n, ev);
     step(n, ev);
     if (newer && pos && !pos.startsWith(ev.item+"#")) n.posizione = pos;
   }
@@ -88,6 +102,8 @@ const Logic = (() => {
     restate(n);
   }
 
+  /* Votes, states and bookmarks are not reading. */
+  const reads = ev => "pfm".includes(ev.e);
   const mine = (ev, profile) => (ev.pf || OWNER) === (profile || OWNER);
   /* Events the PC has not confirmed, of all devices ([{device, events}]), oldest first. */
   function pending(snap, boxes, profile){
@@ -116,7 +132,7 @@ const Logic = (() => {
       const n = notes.get(ev.id);
       if (!n) continue;
       apply(n, ev, last.get(ev.id) > ev.t);
-      n.visto = Math.max(n.visto || 0, ev.t);
+      if (reads(ev)) n.visto = Math.max(n.visto || 0, ev.t);
     }
     for (const n of notes.values()) refresh(n);
     return notes;
@@ -126,10 +142,11 @@ const Logic = (() => {
     n.marked = m.items; n.next = m.next; n.done = m.items.filter(i => i.done).length;
   }
 
-  /* Record an event (with `pf`, the profile, unless it is the owner); page moves on the same file replace each other under a new number. */
+  /* Record an event (with `pf`, the profile, unless it is the owner); page moves on the same file,
+     votes and states of the same card replace each other under a new number. */
   function record(state, ev){
     const last = state.events[state.events.length-1];
-    if (ev.e === "p" && last && last.e === "p" && last.item === ev.item && last.id === ev.id && last.pf === ev.pf) state.events.pop();
+    if (last && "psv".includes(ev.e) && last.e === ev.e && last.item === ev.item && last.id === ev.id && last.pf === ev.pf) state.events.pop();
     ev = {i:++state.last, t:Math.round(Date.now()/1000), ...ev};
     state.events.push(ev);
     return ev;
@@ -158,7 +175,7 @@ const Logic = (() => {
       return {...p, passi:steps, nexts:nexts.map(s => s.i), done:main.filter(s => s.stato === "letto").length, tot:main.length};
     });
   }
-  return {build, refresh, apply, record, prune, paths, manga};
+  return {build, refresh, apply, record, prune, paths, manga, reads, tidy};
 })();
 globalThis.Logic = Logic;  // the web reader imports this file as a module
 if (typeof module !== "undefined") module.exports = Logic;

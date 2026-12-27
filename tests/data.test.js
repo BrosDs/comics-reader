@@ -1,5 +1,6 @@
 import assert from "node:assert";
 import test from "node:test";
+import * as C from "../js/cards.js";
 import {buildLibrary} from "../js/library.js";
 import * as P from "../js/progress.js";
 
@@ -31,4 +32,22 @@ test("progress: merging does not depend on order and repetition", () => {
     const [a, b, c] = copies, all = P.merge(P.merge(a, b), c);
     for (const other of [P.merge(c, P.merge(b, a)), P.merge(all, b)]){ assert.ok(P.same(all, other)); assert.deepEqual(all, other); }
   }
+});
+test("progress: a state chosen by hand holds until something is read", () => {
+  const p = P.empty(), state = () => C.stateOf(s, P.status(p, s));
+  P.setBase({done:new Set(), series:{}});
+  P.reach(p, s, "a", 4, 20, 1); P.setState(p, s, "letto", 2);
+  assert.deepEqual([state(), P.status(p, s).next, P.status(p, s).done], ["letto", null, 3]);
+  P.setState(p, s, "in-pausa", 3); assert.deepEqual([state(), P.status(p, s).page], ["in-pausa", 4]);
+  P.finish(p, s, "a", 4); assert.equal(state(), "in-pausa");
+  P.setState(p, s, "da-leggere", 5); assert.equal(state(), "da-leggere"); P.reach(p, s, "b", 1, 20, 6); assert.equal(state(), "in-lettura");
+});
+test("progress: votes and bookmarks, removed ones included, survive the exchange between devices", () => {
+  const p = P.empty(), q = P.empty(), marks = x => P.bookmarks(x, s).map(b => [b.file, b.page, b.text]);
+  P.setBase({done:new Set(), series:{}});
+  P.vote(p, s, 4, 1); P.bookmark(p, s, "b", 9, "", 1); P.bookmark(p, s, "b", 2, "x", 1); P.bookmark(p, s, "a", 30, "y", 1);
+  assert.deepEqual(marks(p), [["a", 30, "y"], ["b", 2, "x"], ["b", 9, ""]]);
+  P.bookmark(q, s, "b", 9, null, 2); P.vote(q, s, null, 2);
+  const m = P.merge(p, q); assert.deepEqual([P.voteOf(p, s), P.voteOf(m, s), marks(m).length], [4, 0, 2]);
+  assert.equal(P.same(p, m), false);
 });

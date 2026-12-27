@@ -19,6 +19,7 @@ let route = {tab:"home"}, query = "", lastLook = 0;
 
 const find = id => S.library?.find(s => s.id === id);
 const status = s => progress.status(S.progress, s);
+const voteOf = s => progress.voteOf(S.progress, s);
 const stateOf = s => cards.stateOf(s, status(s));
 const pathList = () => S.cards ? cards.pathStates(S.cards.snap, find, status) : [];
 const lock = () => document.documentElement.classList.toggle("lock", !!(route.series || route.file));
@@ -163,7 +164,7 @@ const C = {
   t:{h:"Titolo", f:s => `<b>${esc(s.name)}</b>`}, st:{h:"Stato", f:s => paths.pill(stateOf(s))},
   pr:{h:"Avanzamento", f:(s, t) => `<div class="pcell">${bar(s, t)}<span class="muted">${count(s, t)}</span></div>`}, rd:{h:"Da leggere", r:1, f:(s, t) => left(s, t) || "—"},
   mi:{h:"Mancanti", f:s => esc(s.note?.mancanti)}, gr:{h:"Gruppo", f:s => esc(s.group)}, or:{h:"#", r:1, f:s => esc(s.note?.ordine ?? "—")},
-  vo:{h:"Voto", f:s => "★".repeat(s.note?.voto || 0)}, go:{h:"", f:(s, t) => t.next ? `<button class="btn sm" data-read="${esc(s.id)}">Leggi</button>` : ""},
+  vo:{h:"Voto", f:s => "★".repeat(voteOf(s))}, go:{h:"", f:(s, t) => t.next ? `<button class="btn sm" data-read="${esc(s.id)}">Leggi</button>` : ""},
 };
 function table(rows, cols){
   if (!rows.length) return '<div class="empty">Niente qui.</div>';
@@ -186,7 +187,7 @@ function tabs(){
 const VIEWS = {
   home(list){
     const all = S.library.map(s => [s, status(s), stateOf(s)]), shown = new Set(list), n = st => all.filter(([, , x]) => st.includes(x)).length;
-    const reading = all.filter(([s, t, st]) => shown.has(s) && t.next && (["in-lettura", "in-pari"].includes(st) || t.page)).sort((a, b) => b[1].t-a[1].t).map(([s]) => s);
+    const reading = all.filter(([s, t, st]) => shown.has(s) && t.next && (["in-lettura", "in-pari"].includes(st) || t.page && !["in-pausa", "abbandonato"].includes(st))).sort((a, b) => b[1].t-a[1].t).map(([s]) => s);
     const queue = all.filter(([s, t, st]) => shown.has(s) && t.next && st === "da-leggere" && !reading.includes(s)).map(([s]) => s).sort((a, b) => order.compare(a.group, b.group) || place(a)-place(b));
     const numbers = [[n(["in-lettura", "in-pari"]), "in lettura / in pari"], [n(["da-leggere"]), "da leggere"], [all.reduce((x, [s, t, st]) => x+(["in-lettura", "in-pari", "da-leggere"].includes(st) ? left(s, t) : 0), 0), "file da leggere"],
       ...(S.cards ? [[n(["da-procurare"]), "saghe da procurare"], [S.library.reduce((x, s) => x+(Number(s.note?.n_mancanti) || 0), 0), "capitoli mancanti"]] : []), [n(["letto"]), "letti"]];
@@ -203,7 +204,7 @@ const VIEWS = {
   comics: list => `<p class="muted">Raggruppate per gruppo e ordinate per “#”. Per l'ordine tra saghe diverse guarda i Percorsi.</p>` + grouped(list.filter(s => !s.note || !manga(s)).sort((a, b) => place(a)-place(b) || byName(a, b)), s => s.group || "—", ["or", "t", "st", "pr", "vo", "go"]),
   serie: list => grouped(list, s => s.group || "—", ["t", "st", "pr", "go"]),
   procurare: list => table(list.filter(s => s.note && (s.note.stato === "da-procurare" || Number(s.note.n_mancanti) > 0)).sort((a, b) => (b.note.n_mancanti || 0)-(a.note.n_mancanti || 0)), ["t", "st", "mi"]),
-  letti: list => grouped(list.filter(s => stateOf(s) === "letto").sort((a, b) => (b.note?.voto || 0)-(a.note?.voto || 0) || byName(a, b)), s => manga(s) ? "Manga" : "Comics", ["t", "gr", "vo", "pr"]),
+  letti: list => grouped(list.filter(s => stateOf(s) === "letto").sort((a, b) => voteOf(b)-voteOf(a) || byName(a, b)), s => manga(s) ? "Manga" : "Comics", ["t", "gr", "vo", "pr"]),
   tutto: list => table([...list].sort(byName), ["t", "gr", "st", "pr", "go"]),
 };
 function render(){
@@ -223,19 +224,24 @@ function render(){
 /* Redraw after news from Drive, unless somebody is reading. */
 const redraw = () => { if (!reader.reading()) render(); };
 
+/* States to choose from: "da procurare" follows the files, so it is offered only when there are none. */
+const choices = (s, now) => STATES.filter(k => k === now || (s.files.length || s.note?.items.length ? k !== "da-procurare" : ["da-procurare", "letto", "abbandonato"].includes(k)));
 function drawDrawer(){
   const s = find(route.series), box = $("#drawer");
   box.classList.toggle("on", !!s); $("#scrim").classList.toggle("on", !!s); lock();
   if (!s) return;
-  const t = status(s), n = s.note, top = box.scrollTop, all = pathList(), mine = all.filter(p => p.passi.some(x => x.note_id === s.id));
+  const t = status(s), n = s.note, top = box.scrollTop, state = stateOf(s), vote = voteOf(s), marks = progress.bookmarks(S.progress, s), all = pathList(), mine = all.filter(p => p.passi.some(x => x.note_id === s.id));
   const after = mine.flatMap(p => { const me = p.passi.find(x => x.note_id === s.id), k = p.passi.indexOf(me); return (p.corsie.length ? p.passi.filter(x => x.dopo.includes(me.id)) : p.passi.slice(k+1, k+2)).map(x => [p, x]); });
   box.innerHTML = `<div class="dhero"><div class="bd">${front(s)}</div><button class="btn sm ghost" id="dClose" title="Chiudi (Esc)">✕</button>${front(s)}<div class="dmeta">
-      <div class="faint">${esc([...new Set([n && (n.editore || (manga(s) ? "Manga" : n.tipo)), s.group].filter(Boolean))].join(" · "))}</div><h3>${esc(s.name)}</h3><div>${paths.pill(stateOf(s))}</div>${bar(s, t)}<small>${count(s, t)}${n?.voto ? ` · ${"★".repeat(n.voto)}` : ""}</small></div></div>
+      <div class="faint">${esc([...new Set([n && (n.editore || (manga(s) ? "Manga" : n.tipo)), s.group].filter(Boolean))].join(" · "))}</div><h3>${esc(s.name)}</h3><div>${paths.pill(state)}</div>${bar(s, t)}<small>${count(s, t)}${vote ? ` · ${"★".repeat(vote)}` : ""}</small></div></div>
     <div class="db"><div class="acts">${t.next ? `<button class="btn pri" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : "Leggi"}: ${esc(t.next.name)}</button>` : ""}${t.started && s.files.length ? '<button class="btn ghost" id="dReset">↺ Ricomincia da capo</button>' : ""}</div>
+    <div class="form"><label for="dState">Stato</label><select class="in" id="dState">${choices(s, state).map(k => `<option value="${k}" ${k === state ? "selected" : ""}>${paths.NAMES[k]}</option>`).join("")}</select>
+      <label>Voto</label><div class="stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${vote >= i ? "on" : ""}" aria-label="${i} su 5">★</button>`).join("")}</div></div>
     ${n?.mancanti ? `<div class="callout">Mancano: <b>${esc(n.mancanti)}</b></div>` : ""}${s.other ? `<div class="callout">Altri ${s.other} file sono in formati che qui non si aprono (PDF, CBR, pagine web).</div>` : ""}
     ${after.length ? `<div class="callout">Dopo questa, nei percorsi:${after.map(([p, x]) => `<div>→ <b>${esc(x.titolo)}</b> <span class="faint">(${esc(p.nome)})</span> ${paths.pill(x.stato)}</div>`).join("")}</div>` : ""}
     ${s.files.length ? `<h2>File (${t.next ? t.done : s.files.length}/${s.files.length} letti)</h2><div class="files">${s.files.map(f => { const done = !t.next || progress.isDone(S.progress, f.id);
       return `<div data-file="${esc(f.id)}" title="${esc(f.name)}"><span class="${done ? "ok" : f === t.next ? "nx" : "faint"}">${done ? "✓" : f === t.next ? "▶" : "·"}</span><span class="nm">${esc(f.name)}${f === t.next && t.page ? ` <span class="faint">pagina ${t.page+1}</span>` : ""}</span><span class="fa"><button data-mark="1">letto fin qui</button><button data-mark="0">non letto da qui</button></span><button class="more" data-more aria-label="Altro">⋯</button></div>`; }).join("")}</div>` : ""}
+    ${marks.length ? `<h2>Segnalibri</h2><div class="files">${marks.map((b, i) => `<div data-bookmark="${i}"><span class="bm">🔖</span><span class="nm">${esc(s.files.find(f => f.id === b.file).name)} · p. ${b.page+1}${b.text ? ` <span class="faint">— ${esc(b.text)}</span>` : ""}</span><button class="more keep" data-unmark="${i}" aria-label="Rimuovi segnalibro">✕</button></div>`).join("")}</div>` : ""}
     ${mine.length ? `<h2>Percorsi</h2>${mine.map(p => `<div class="muted">• ${esc(p.nome)}</div>`).join("")}` : ""}</div>`;
   applyStyles(box); watch(box); box.scrollTop = top;
 }
@@ -250,7 +256,7 @@ function follow(r){
     if (!f) return;
     const t = status(s);
     lock();
-    return reader.show(f, {owner:s.id, page:t.next === f ? t.page : 0, rtl:S.progress.series[s.id]?.rtl ?? s.rtl});
+    return reader.show(f, {owner:s.id, page:r.page ?? (t.next === f ? t.page : 0), rtl:S.progress.series[s.id]?.rtl ?? s.rtl});
   }
   if (reader.reading()){ reader.hide(); sync().catch(failed); }
   // opening and closing a series leaves the page behind it alone, unless something was read
@@ -260,7 +266,7 @@ function follow(r){
 }
 addEventListener("popstate", e => { if (S.library) follow(e.state || {tab:"home"}); });
 const read = s => { const {next} = status(s); if (next) go({...route, series:s.id, file:next.id}); };
-const openFile = f => go({...route, file:f.id}, true);
+const openFile = f => go({...route, file:f.id, page:undefined}, true);
 
 reader.setup({
   close: () => history.back(),
@@ -276,6 +282,8 @@ reader.setup({
     return next ? [[`Prossimo: ${next.name}`, () => openFile(next)]] : [];
   },
   direction(id, f, rtl){ S.progress.series[id] = {file:f.id, page:status(find(id)).page, ...S.progress.series[id], t:Date.now(), rtl}; changed(); },
+  marks: (id, f) => progress.bookmarks(S.progress, find(id)).filter(b => b.file === f.id),
+  mark(id, f, page, text){ progress.bookmark(S.progress, find(id), f.id, page, text === null ? null : globalThis.Logic.tidy(text)); changed(); toast(text === null ? "Segnalibro rimosso" : `Segnalibro a pagina ${page+1}`); },
   failed: e => e instanceof LoginNeeded ? ["L'accesso a Google è scaduto: dura un'ora.", "Rinnova l'accesso", signIn] : [e.message],
 });
 
@@ -317,16 +325,24 @@ $("#app").addEventListener("click", e => {
   go({...route, series:t.dataset.series});
 });
 $("#drawer").addEventListener("click", async e => {
-  const t = e.target.closest("#dClose,#dReset,[data-read],[data-mark],[data-more],[data-file]"), s = find(route.series);
+  const t = e.target.closest("#dClose,#dReset,[data-read],[data-star],[data-unmark],[data-bookmark],[data-mark],[data-more],[data-file]"), s = find(route.series);
   if (!t || !s) return;
   if (t.id === "dClose") return history.back();
   if (t.dataset.read) return read(s);
+  if (t.dataset.star){ progress.vote(S.progress, s, voteOf(s) === +t.dataset.star ? null : +t.dataset.star); changed(); return render(); }
+  const b = progress.bookmarks(S.progress, s)[t.dataset.unmark ?? t.dataset.bookmark];
+  if (b && t.dataset.unmark){ progress.bookmark(S.progress, s, b.file, b.page, null); changed(); return render(); }
+  if (b) return go({...route, file:b.file, page:b.page});
   const f = s.files.find(x => x.id === t.closest("[data-file]")?.dataset.file) || s.files[0];
   let value = t.dataset.mark;
   if (t.id === "dReset") value = await ask(`Segno come non letti tutti i file di «${s.name}»?`, [["Ricomincia da capo", "0", true], ["Annulla", null]]);
   else if ("more" in t.dataset) value = await ask(f.name, [["Letto fin qui", "1"], ["Non letto da qui", "0"]]);
   else if (!value) return go({...route, file:f.id});
   if (value){ progress.mark(S.progress, s, f.id, value === "1"); changed(); render(); }
+});
+$("#drawer").addEventListener("change", e => {
+  const s = find(route.series);
+  if (e.target.id === "dState" && s){ progress.setState(S.progress, s, e.target.value); changed(); render(); }
 });
 addEventListener("keydown", e => {
   if (reader.reading()) return;

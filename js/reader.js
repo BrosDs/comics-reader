@@ -1,6 +1,6 @@
 // The page reader. It knows volumes and gestures; what happens around it is up to the callbacks of setup().
 import * as books from "./books.js";
-import {$} from "./ui.js";
+import {$, ask, asking} from "./ui.js";
 
 const SAVE = 1200;  // ms on a page before it counts as reached
 const MAX_ZOOM = 6;
@@ -9,7 +9,7 @@ let double = localStorage.getItem("double") === "1", night = localStorage.getIte
 
 let R = null, turnNo = 0, saveT, on = {};
 
-/** Callbacks: close(), subtitle(owner), neighbour(d) -> file or undefined, open(file), page(owner, file, p, n), finished(owner, file) -> buttons [label, action], direction(owner, file, rtl), failed(error) -> [text, label, action]. */
+/** Callbacks: close(), subtitle(owner), neighbour(d) -> file or undefined, open(file), page(owner, file, p, n), finished(owner, file) -> buttons [label, action], direction(owner, file, rtl), marks(owner, file) -> bookmarks {page, text}, mark(owner, file, page, text or null to remove), failed(error) -> [text, label, action]. */
 export function setup(callbacks){ on = callbacks; }
 
 export const reading = () => R;
@@ -73,7 +73,18 @@ async function facing(p, first){
   const next = await books.page(p+1);
   return next.wide ? null : next;
 }
-function label(count){ $("#pos").textContent = `${R.p+1}${count > 1 ? `–${R.p+2}` : ""}/${R.n}`; $("#bar i").style.width = `${100*(R.p+count)/R.n}%`; }
+function label(count){ $("#pos").textContent = `${R.p+1}${count > 1 ? `–${R.p+2}` : ""}/${R.n}`; $("#bar i").style.width = `${100*(R.p+count)/R.n}%`; drawMark(count); }
+/* Bookmark on the page in view, or on the second of two. */
+const marked = (count = R.count) => on.marks(R.owner, R.file).find(b => b.page >= R.p && b.page < R.p+count);
+function drawMark(count){ const b = marked(count); $("#mark").classList.toggle("on", !!b); $("#mark").title = b?.text || "Segnalibro su questa pagina (B)"; }
+async function bookmark(){
+  if (!R?.n || asking()) return;
+  const mine = R, b = marked(), page = b?.page ?? R.p;
+  const a = await ask(`Segnalibro a pagina ${page+1}`, [["Salva", 1, true], ...(b ? [["Rimuovi", 0]] : []), ["Annulla", null]], b?.text || "");
+  if (!a || a[0] === null) return;
+  on.mark(mine.owner, mine.file, page, a[0] ? a[1] : null);
+  if (R === mine) drawMark(R.count);
+}
 async function turn(d){
   if (!R || $("#end").classList.contains("on")) return;
   if (R.failed) return go(R.p);
@@ -147,14 +158,15 @@ const direction = () => { R.rtl = !R.rtl; drawDir(); on.direction(R.owner, R.fil
 const mode = () => { double = !double; localStorage.setItem("double", double ? "1" : ""); drawButtons(); go(R.p); };
 const nightLight = () => { night = NIGHTS[(NIGHTS.indexOf(night)+1) % NIGHTS.length]; localStorage.setItem("night", night); drawButtons(); };
 const KEYS = {ArrowRight:() => turn(R.rtl ? -1 : 1), ArrowLeft:() => turn(R.rtl ? 1 : -1), " ":() => turn(1), PageDown:() => turn(1), PageUp:() => turn(-1),
-  Escape:() => on.close(), d:direction, m:mode, n:nightLight};
+  Escape:() => on.close(), d:direction, m:mode, n:nightLight, b:bookmark};
 addEventListener("keydown", e => {
+  if (R && asking()){ if (e.key === "Escape") $("#ask").click(); return; }
   if (!R || e.ctrlKey || e.metaKey || e.altKey || e.target.id === "seek" && e.key !== "Escape" || e.key === " " && e.target.matches("button")) return;
   const act = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (act){ e.preventDefault(); act(); }
 });
 rd.addEventListener("wheel", e => { if (R && Z.s > 1 && !e.ctrlKey) zoom(Z.s, Z.x-e.deltaX, Z.y-e.deltaY); else if (R && e.ctrlKey) zoomAt(Z.s*Math.exp(-e.deltaY/200), e.clientX, e.clientY); e.preventDefault(); }, {passive:false});
-$("#dir").onclick = direction; $("#mode").onclick = mode; $("#night").onclick = nightLight; $("#done").onclick = finish;
+$("#dir").onclick = direction; $("#mode").onclick = mode; $("#night").onclick = nightLight; $("#mark").onclick = bookmark; $("#done").onclick = finish;
 $("#prev").onclick = () => on.open(on.neighbour(-1)); $("#next").onclick = () => on.open(on.neighbour(1));
 $("#close").onclick = () => on.close();
 $("#seek").oninput = e => $("#pos").textContent = `${+e.target.value+1}/${R.n}`;

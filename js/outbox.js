@@ -1,7 +1,7 @@
 // What is read here, on its way to the Splash desktop app.
 //
 // Splash reads splash-telefono-<device>.json files left in the comics folder: {device, events:[{i, t, e, id, item, ...}]},
-// with e = "p" page reached, "f" volume finished, "m" marked by hand. It applies them in order of i and answers in its
+// with e = "p" page reached, "f" volume finished, "m" marked by hand, "s" state, "v" vote, "b" bookmark. It applies them in order of i and answers in its
 // data with the last i seen of every device. A progress entry that became an event carries {by:device, i}: once
 // confirmed it no longer counts, and what Splash says does (see progress.js).
 
@@ -11,7 +11,7 @@ export const box = () => ({device:Array.from(crypto.getRandomValues(new Uint8Arr
 function push(b, ev, profile){
   if (profile) ev.pf = profile;
   const l = b.events.at(-1);
-  if (ev.e === "p" && l?.e === "p" && l.id === ev.id && l.item === ev.item && l.pf === ev.pf) b.events.pop();  // only the last page counts
+  if ("psv".includes(ev.e) && l?.e === ev.e && l.id === ev.id && l.item === ev.item && l.pf === ev.pf) b.events.pop();  // only the last one counts
   b.events.push({i:++b.last, ...ev});
   return {by:b.device, i:b.last};
 }
@@ -34,18 +34,22 @@ export function collect(p, library, b, known, profile = ""){
     for (const ids of groups.values()){
       const e = p.done[ids[0]], id = e.read ? ids.at(-1) : ids[0], item = s.keys[id];
       const old = !e.s && ids.every(x => known(x) === e.read);  // from before this exchange, and nothing new
-      jobs.push({t:e.t, ids, s, ev:old ? null : e.n === undefined ? {e:"m", item, read:e.read} : {e:"f", item, n:e.n}});
+      jobs.push({t:e.t, to:ids.map(x => ["done", x]), s, ev:old ? null : e.n === undefined ? {e:"m", item, read:e.read} : {e:"f", item, n:e.n}});
     }
     const at = p.series[s.id];
     // the position left by a finished or marked volume says nothing more
-    if (at && !at.by && place.has(at.file)) jobs.push({t:at.t, s, position:true, ev:p.done[at.file]?.t === at.t ? null : {e:"p", item:s.keys[at.file], page:at.page}});
+    if (at && !at.by && place.has(at.file)) jobs.push({t:at.t, to:[["series", s.id]], s, position:true, ev:p.done[at.file]?.t === at.t ? null : {e:"p", item:s.keys[at.file], page:at.page}});
+    for (const [map, ev] of [["states", v => ({e:"s", stato:v})], ["votes", v => ({e:"v", voto:v})]]){
+      const e = p[map][s.id];
+      if (e && !e.by) jobs.push({t:e.t, to:[[map, s.id]], s, ev:ev(e.v)});
+    }
+    for (const [k, e] of Object.entries(p.marks)) if (!e.by && e.s === s.id && s.keys[e.file]) jobs.push({t:e.t, to:[["marks", k]], s, ev:{e:"b", item:s.keys[e.file], page:e.page, text:e.text}});
   }
   jobs.sort((x, y) => x.t-y.t || !!x.position-!!y.position);
-  for (const {t, ids, s, position, ev} of jobs){
+  for (const {t, to, s, position, ev} of jobs){
     const tag = ev ? push(b, {t:Math.round(t/1000), id:s.id, ...ev}, profile) : position ? {by:b.device, i:b.last} : {by:b.device, i:0};
     // one ms later, so that the entry wins over its copies without the tag
-    if (position) p.series[s.id] = {...p.series[s.id], ...tag, t:t+1};
-    else for (const id of ids) p.done[id] = {...p.done[id], ...tag, t:t+1};
+    for (const [map, k] of to) p[map][k] = {...p[map][k], ...tag, t:t+1};
   }
   return jobs.length > 0;
 }

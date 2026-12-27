@@ -48,3 +48,9 @@ test("cards: what other devices read counts before the PC knows it, for the prof
   // confirmed by the PC: its cards already say it
   assert.deepEqual(seen(load({...data, ricevuti:{aaaaaaaa:2}}, boxes)), [[undefined, 0], ["B2", 6]]);
 });
+test("cards: state, vote and bookmarks of another device are not reading", () => {
+  const boxes = [{device:"aaaaaaaa", events:[{i:1, t:20, e:"s", id:"two", stato:"in-pausa"}, {i:2, t:21, e:"v", id:"two", voto:4}, {i:3, t:22, e:"b", id:"two", item:"B/1.cbz", page:5, text:" a  b "}]}];
+  const l = load(snap, boxes), n = l.find("two");
+  assert.deepEqual([l.state("two"), P.voteOf(l.p, n), P.bookmarks(l.p, n), n.note.visto, P.status(l.p, n).page], ["in-pausa", 4, [{file:"B1", page:5, text:"a b"}], 9, 6]);
+  assert.deepEqual(load(C.anonymous(C.current(snap, boxes))).find("two").note.segnalibri, []);
+});

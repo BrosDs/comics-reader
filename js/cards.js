@@ -14,7 +14,7 @@ function pageOf(n){ const pos = String(n.posizione || ""), cut = pos.lastIndexOf
 const order = new Intl.Collator("it", {numeric:true, sensitivity:"base"});
 
 /** The same data without any trace of who read what. */
-export const anonymous = snap => ({...snap, ricevuti:{}, stati:{}, profili:[], notes:snap.notes.map(n => ({...n, stato:n.stato === "da-procurare" ? n.stato : "da-leggere", letto_fino_a:0, letto_vol:0, posizione:"", voto:null, visto:0}))});
+export const anonymous = snap => ({...snap, ricevuti:{}, stati:{}, profili:[], notes:snap.notes.map(n => ({...n, stato:n.stato === "da-procurare" ? n.stato : "da-leggere", letto_fino_a:0, letto_vol:0, posizione:"", voto:null, segnalibri:[], visto:0}))});
 
 /** The data as a profile of the desktop app sees them, with what other devices have read and the PC does not know yet:
     `boxes` are the queues of all devices, this one included. */
@@ -51,8 +51,8 @@ export function fromCards(snap, folders, covers){
 
 /** State of a series, as the desktop app names it, from its progress here. */
 export function stateOf(s, t){
-  const was = s.note?.stato;
-  if (was && !t.touched) return was;
+  const own = t.state, was = own ? own.v : s.note?.stato;
+  if (was && (own ? own.t >= t.t : !t.touched)) return was;  // nothing read after that
   if (!s.files.length || ["abbandonato", "in-pausa"].includes(was)) return was || "da-leggere";
   if (t.next) return t.started ? "in-lettura" : "da-leggere";
   return was === "in-pari" || s.note?.in_corso || num(s.note?.n_mancanti) > 0 ? "in-pari" : s.other && was !== "letto" ? was : "letto";

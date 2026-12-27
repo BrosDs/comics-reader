@@ -29,7 +29,8 @@ While the Google project is in testing mode, only the accounts listed as test us
 ## Usage
 
 Sign in, open the comics folder and tap "Usa questa cartella". In the reader: tap the sides or swipe to turn, tap the
-centre for the bars, double tap or pinch to zoom.
+centre for the bars, double tap or pinch to zoom. The bookmark button marks the page in view, with an optional text;
+vote and state are set in the panel of a series.
 
 ## Development
 
