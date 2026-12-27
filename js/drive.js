@@ -103,6 +103,6 @@ export async function savePrivate(name, id, data){
   const json = JSON.stringify(data);
   if (id) return void await call(`/upload/drive/v3/files/${id}?uploadType=media&fields=id`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:json});
   const part = "Content-Type: application/json; charset=UTF-8\r\n\r\n";
-  await call("/upload/drive/v3/files?uploadType=multipart&fields=id", {method:"POST", headers:{"Content-Type":"multipart/related; boundary=splash"},
-    body:`--splash\r\n${part}${JSON.stringify({name, parents:["appDataFolder"]})}\r\n--splash\r\n${part}${json}\r\n--splash--`});
+  await call("/upload/drive/v3/files?uploadType=multipart&fields=id", {method:"POST", headers:{"Content-Type":"multipart/related; boundary=comics"},
+    body:`--comics\r\n${part}${JSON.stringify({name, parents:["appDataFolder"]})}\r\n--comics\r\n${part}${json}\r\n--comics--`});
 }

@@ -13,7 +13,7 @@ export const S = {account:null, library:null, scanned:null, progress:empty()};
 const ask = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 async function table(mode){
   if (!db){
-    const r = indexedDB.open("splash", 1);
+    const r = indexedDB.open("comics-reader", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("kv");
     db = await ask(r);
   }
@@ -47,7 +47,7 @@ export async function forget(){
   clearTimeout(timer);
   localStorage.clear();
   db?.close(); db = null;
-  await ask(indexedDB.deleteDatabase("splash"));
+  await ask(indexedDB.deleteDatabase("comics-reader"));
 }
 
 const keep = () => localStorage.setItem(key("progress"), JSON.stringify(S.progress));

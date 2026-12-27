@@ -110,7 +110,7 @@ class Google(BaseHTTPRequestHandler):
         """Create a document in the private folder."""
         body = self.rfile.read(int(self.headers["Content-Length"]))
         if self.allowed():
-            meta, content = (x.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n") for x in body.split(b"--splash")[1:3])
+            meta, content = (x.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n") for x in body.split(b"--comics")[1:3])
             if json.loads(meta)["parents"] != ["appDataFolder"]:
                 return self.reply(403, {"error": {"message": "insufficient permissions"}})
             self.private[f"private{len(self.private)}"] = content

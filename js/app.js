@@ -103,7 +103,7 @@ const tile = s => { const t = status(s); return `<div class="tile" data-series="
 const VIEWS = {
   home(){
     const active = S.library.map(s => [s, status(s)]).filter(([, t]) => t.started && t.next).sort((a, b) => b[1].t-a[1].t), [first, ...rest] = active;
-    let h = '<header><h1>Splash</h1></header>';
+    let h = '<header><h1>Comics Reader</h1></header>';
     if (first){ const [s, t] = first; h += `<h2>Continua a leggere</h2><div class="big"><div class="side" data-series="${esc(s.id)}">${cover(t.next)}</div><div><b>${esc(s.name)}</b><small>${esc(t.next.name)}${t.page ? ` · pagina ${t.page+1}` : ""}</small><button class="pri" data-read="${esc(s.id)}">Continua</button></div></div>`; }
     if (rest.length) h += `<h2>In lettura</h2><div class="grid">${rest.map(([s]) => tile(s)).join("")}</div>`;
     return h + (first ? "" : '<div class="msg"><p>Niente in lettura: scegli qualcosa dalla Libreria.</p></div>');

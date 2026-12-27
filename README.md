@@ -1,4 +1,4 @@
-# splash-web — comic reader for the CBZ files on your own Google Drive
+# comics-reader — comic reader for the CBZ files on your own Google Drive
 
 A static site that reads comics from the Google Drive of whoever signs in. On an iPhone, open it in Safari and add it to
 the home screen. There is no server: the browser talks to Google directly, and the site contains no comics, titles,
