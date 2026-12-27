@@ -66,6 +66,19 @@ export async function child(parent, name){
   return f && {id:f.id, name:f.name, size:Number(f.size || 0), v:f.modifiedTime};
 }
 
+/** What the other phones and browsers of the user have read: [{id, v, box:{device, events}}]; `known` is the last answer. */
+export async function boxes(known){
+  const files = await list({q:"trashed=false and name contains 'splash-telefono-' and 'me' in owners", fields:"nextPageToken,files(id,name,modifiedTime)"});
+  const all = await Promise.all(files.filter(f => /^splash-telefono-[0-9a-f]{8}\.json$/.test(f.name)).map(async f => {
+    const old = known.find(k => k.id === f.id && k.v === f.modifiedTime);
+    if (old) return old;
+    const box = await (await call(`/drive/v3/files/${encodeURIComponent(f.id)}?alt=media`)).json().catch(e => { if (e instanceof SyntaxError) return null; throw e; });
+    // a copy made by hand has the name of another device
+    return Array.isArray(box?.events) && f.name === `splash-telefono-${box.device}.json` ? {id:f.id, v:f.modifiedTime, box} : null;
+  }));
+  return all.filter(Boolean);
+}
+
 /** Folders inside a folder, or shared with the user when there is no id; shortcuts to folders count as folders. */
 export async function subfolders(id){
   const files = await list({q:`trashed=false and (mimeType='${FOLDER}' or mimeType='${SHORTCUT}') and ${id ? `'${id}' in parents` : "sharedWithMe=true"}`,

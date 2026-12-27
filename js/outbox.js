@@ -8,16 +8,17 @@
 /** Queue of a browser that has never sent anything. */
 export const box = () => ({device:Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, "0")).join(""), last:0, sent:0, file:null, events:[]});
 
-function push(b, ev){
+function push(b, ev, profile){
+  if (profile) ev.pf = profile;
   const l = b.events.at(-1);
-  if (ev.e === "p" && l?.e === "p" && l.id === ev.id && l.item === ev.item) b.events.pop();  // only the last page counts
+  if (ev.e === "p" && l?.e === "p" && l.id === ev.id && l.item === ev.item && l.pf === ev.pf) b.events.pop();  // only the last page counts
   b.events.push({i:++b.last, ...ev});
   return {by:b.device, i:b.last};
 }
 
 /** Turn the entries of `p` that never left into events, oldest first; returns true when there were some.
-    `known` tells whether Splash has a volume as read. */
-export function collect(p, library, b, known){
+    `known` tells whether Splash has a volume as read, `profile` who is reading when it is not the owner. */
+export function collect(p, library, b, known, profile = ""){
   const jobs = [], taken = new Set();
   for (const s of library){
     if (!s.keys) continue;
@@ -41,7 +42,7 @@ export function collect(p, library, b, known){
   }
   jobs.sort((x, y) => x.t-y.t || !!x.position-!!y.position);
   for (const {t, ids, s, position, ev} of jobs){
-    const tag = ev ? push(b, {t:Math.round(t/1000), id:s.id, ...ev}) : position ? {by:b.device, i:b.last} : {by:b.device, i:0};
+    const tag = ev ? push(b, {t:Math.round(t/1000), id:s.id, ...ev}, profile) : position ? {by:b.device, i:b.last} : {by:b.device, i:0};
     // one ms later, so that the entry wins over its copies without the tag
     if (position) p.series[s.id] = {...p.series[s.id], ...tag, t:t+1};
     else for (const id of ids) p.done[id] = {...p.done[id], ...tag, t:t+1};

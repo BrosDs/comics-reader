@@ -8,9 +8,10 @@ import * as paths from "./paths.js";
 import * as picker from "./picker.js";
 import * as progress from "./progress.js";
 import * as reader from "./reader.js";
-import {S, changed, forget, open, put, sync, useAccount} from "./store.js";
+import {S, boxes, changed, forget, open, put, setProfile, sync, useAccount} from "./store.js";
 import {$, applyStyles, ask, esc, toast} from "./ui.js";
 
+const OWNER = "principale";  // id of the owner among the profiles of the desktop app
 const FRESH = 60e3;  // ms between two looks at Drive
 const STATES = ["in-lettura", "in-pari", "da-leggere", "in-pausa", "da-procurare", "letto", "abbandonato"];
 const order = new Intl.Collator("it", {numeric:true, sensitivity:"base"});
@@ -101,6 +102,7 @@ async function scan(){
   const [entries, data] = await Promise.all([drive.tree(root.id, n => { if (first && $(".msg p")) $(".msg p").textContent = `Leggo la cartella… ${n} elementi`; }), fetchCards()]);
   const folders = buildLibrary(root, entries);
   if (!folders.length && first) return message(`In «${root.name}» non ci sono file CBZ.`, "Scegli un'altra cartella", choose);
+  await loadOthers(data);
   S.folders = folders; S.scanned = root.id; S.cards = data;
   await put("library", {root:root.id, series:folders}); await put("cards", data);
   assemble(); redraw();
@@ -118,18 +120,28 @@ async function fetchCards(){
   if (snap.v !== 1) return null;
   return {v:file.v, folder:at.id, mine:file.mine, snap:file.mine ? snap : cards.anonymous(snap), covers:covers.map(({id, name, size, v}) => [name, {id, size, v}])};
 }
-/* Resolves to true when the desktop app has written something new. */
+/* Resolves to true when another device has read something. */
+async function loadOthers(data){
+  if (!data?.mine) return false;
+  const others = await drive.boxes(S.others), flat = l => l.map(o => o.id+o.v).sort().join();
+  if (flat(others) === flat(S.others)) return false;
+  S.others = others; await put("others", others);
+  return true;
+}
+/* Resolves to true when the desktop app or another device has written something new. */
 async function loadCards(){
-  const data = await fetchCards();
-  if (data === S.cards) return false;
+  const data = await fetchCards(), news = await loadOthers(data);
+  if (data === S.cards){ if (news) assemble(); return news; }
   S.cards = data; await put("cards", data);
   if (assemble()) await scan();  // volumes added on the PC after the last scan
   return true;
 }
+const profiles = () => S.cards?.mine && S.cards.snap.profili || [];
 /* Library out of folders and cards; returns the number of volumes in the cards that the scan did not see. */
 function assemble(){
+  if (S.profile && S.cards && !profiles().some(p => p.id === S.profile)) setProfile("");  // deleted on the PC
   if (!S.cards){ S.library = S.folders; progress.setBase({done:new Set(), series:{}}); return 0; }
-  const {series, base, missing} = cards.fromCards(S.cards.snap, S.folders, new Map(S.cards.covers));
+  const {series, base, missing} = cards.fromCards(cards.current(S.cards.snap, S.cards.mine ? boxes() : [], S.profile || undefined), S.folders, new Map(S.cards.covers));
   S.library = series; progress.setBase(base);
   return missing;
 }
@@ -283,10 +295,12 @@ $("#scan").onclick = e => {
   scan().then(() => toast("Libreria aggiornata"), failed).finally(() => { b.disabled = false; });
 };
 $("#account").onclick = async () => {
+  const all = profiles(), me = all.find(p => p.id === (S.profile || OWNER));
   const volumes = S.library.reduce((n, s) => n+s.files.length, 0);
-  const a = await ask(`${S.account.email}\nCartella: ${S.progress.root?.name}\n${S.library.length} serie, ${volumes} volumi${S.cards?.mine ? `\nSplash sul PC: ${canWrite() ? "collegato" : "non riceve quello che leggi qui"}` : ""}`, [...(unlinked() ? [["Collega a Splash", "link"]] : []), ["Cambia cartella", "folder"], ["Privacy", "privacy.html"], ["Termini", "terms.html"], ["Esci e cancella i dati da questo browser", "out"]]);
+  const a = await ask(`${S.account.email}${all.length > 1 ? `\nProfilo: ${me?.nome}` : ""}\nCartella: ${S.progress.root?.name}\n${S.library.length} serie, ${volumes} volumi${S.cards?.mine ? `\nSplash sul PC: ${canWrite() ? "collegato" : "non riceve quello che leggi qui"}` : ""}`, [...(unlinked() ? [["Collega a Splash", "link"]] : []), ...(all.length > 1 ? all.filter(p => p !== me).map(p => [`Passa a ${p.nome}`, `profile ${p.id}`]) : []), ["Cambia cartella", "folder"], ["Privacy", "privacy.html"], ["Termini", "terms.html"], ["Esci e cancella i dati da questo browser", "out"]]);
   if (a === "folder") return choose();
   if (a === "link") return connect();
+  if (a?.startsWith("profile ")) return setProfile(a.slice(8).replace(OWNER, ""));
   if (a?.endsWith(".html")) return location.assign(a);
   if (a !== "out") return;
   await sync().catch(() => {});  // the progress already saved stays in the Google account
@@ -328,5 +342,6 @@ document.addEventListener("visibilitychange", () => {
   reader.flush();
   if (S.account && S.library) sync().catch(() => {});
 });
+setInterval(() => { if (!document.hidden && !reader.reading() && !$("#ask").classList.contains("on") && !picker.isOpen()) look(); }, FRESH);
 drawTheme();
 start();

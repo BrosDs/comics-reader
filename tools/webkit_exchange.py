@@ -4,7 +4,7 @@
 
 Needs fake_google.py --port 8818 --write on a folder with "Library", a COPY of the comics folder with its Schede: cards
 are changed. <command> makes the desktop app exchange data with that copy. The series is an unread comic whose first
-two volumes are CBZ files.
+two volumes are CBZ files. The desktop app must have a second profile.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import json
 import shlex
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -116,5 +117,37 @@ wait_events(lambda e: e and e[-1]["e"] == "m" and e[-1]["read"], "mark by hand s
 n = card()
 b.check("and lands in the card", n["letto_fino_a"] == 1, f"{n['stato']} {n['letto_fino_a']}")
 b.shot("exchange-end")
+# another device reads for two profiles, and the PC knows nothing yet
+snap = json.loads((cards / "_telefono" / "libreria.json").read_text())
+guest, key, now = snap["profili"][1], n["items"][1]["key"], int(time.time()) + 5
+other = cards / "_telefono" / "splash-telefono-0badcafe.json"
+other.write_text(json.dumps({"device": "0badcafe", "events": [
+    {"i": 1, "t": now, "e": "p", "id": n["id"], "item": key, "page": 8},
+    {"i": 2, "t": now, "e": "f", "id": n["id"], "item": n["items"][0]["key"], "n": 9, "pf": guest["id"]}]}))
+b.js("location.reload()")
+b.wait(1)
+b.until("$('.stat, table')", "library again", 30)
+b.wait(3)
+show()
+b.check("reading of another device arrives without the PC", "pagina 9" in b.js("$('#drawer .files').textContent"))
+b.js("click('#dClose')")
+b.wait(0.3)
+b.js("click('#account')")
+b.js(f"click('#ask button', {json.dumps(guest['nome'])})")
+b.wait(2.5)
+b.until("$('.stat, table')", "library of the other profile", 30)
+b.wait(2)
+show()
+b.check("the other profile has its own state", b.js("$('#drawer small').textContent").startswith("1 /") and "pagina" not in b.js("$('#drawer .files').textContent"))
+b.js("click('#drawer [data-read]')")
+b.until("page().startsWith('1/')", "first page", 20)
+b.js("tap(.9)")
+b.until("page().startsWith('2/')", "second page")
+b.js("history.back()")
+wait_events(lambda e: e and e[-1].get("pf") == guest["id"] and e[-1]["page"] == 1, "its reading is sent with its name")
+n = card()
+state = json.loads((cards / "_telefono" / "libreria.json").read_text())["stati"][guest["id"]][n["id"]]
+b.check("each profile gets its own on the PC", state["letto_fino_a"] == 1 and state["posizione"].endswith("#1") and n["posizione"].endswith("#8"), f"{state} {n['posizione'][-6:]}")
+other.unlink()
 urllib.request.urlopen("http://localhost:8819/expire")
 sys.exit(b.failures)

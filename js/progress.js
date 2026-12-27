@@ -35,7 +35,6 @@ let base = {done:new Set(), series:{}, acks:{}};
 /** Set the progress that counts where this account has none of its own. */
 export const setBase = b => { base = {acks:{}, ...b}; };
 export const readInSplash = file => base.done.has(file);
-export const acks = () => base.acks;
 
 // an entry the desktop app has received gives way to what it says now
 const live = e => e?.by && (base.acks[e.by] || 0) >= e.i ? undefined : e;

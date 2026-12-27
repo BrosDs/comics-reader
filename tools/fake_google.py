@@ -106,6 +106,8 @@ class Google(BaseHTTPRequestHandler):
             return self.send(200, self.private[name], "application/json")
         path = self.root / name
         m = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
+        if not m and path.name.startswith("splash-telefono-") and path.is_file():
+            return self.send(200, path.read_bytes(), "application/json")
         if not m or not path.is_file():
             return self.reply(400, {"error": {"message": "byte range of an existing file expected"}})
         with path.open("rb") as f:
@@ -157,6 +159,10 @@ class Google(BaseHTTPRequestHandler):
         """Answer to a search by parents, or of the private folder."""
         if q.get("spaces") == "appDataFolder":
             return [{"id": k} for k in self.private]
+        start = re.search(r"name contains '([^']*)'", q["q"])
+        if start:
+            found = (p for p in self.root.glob("*/Schede/_telefono/*") if p.name.startswith(start[1]))
+            return [{"id": str(p.relative_to(self.root)), "name": p.name, "modifiedTime": str(p.stat().st_mtime_ns)} for p in found]
         out = []
         shared = [".shared"] if "sharedWithMe=true" in q["q"] else []
         for parent in shared or re.findall(r"'([^']*)' in parents", q["q"]):

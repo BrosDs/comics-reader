@@ -4,54 +4,43 @@
 // a series is a card instead of a folder, and what was read on the PC counts as read here. What is read here
 // goes back through outbox.js.
 // In a folder shared by somebody else the cards count, their reading does not: see anonymous().
+import "./logic.js";
 
 const CLOSED = ["letto", "abbandonato"];
 const num = x => { const v = parseFloat(x); return isNaN(v) ? 0 : v; };
 const manga = n => n.tipo === "manga";
+/* Page reached in the next volume. */
+function pageOf(n){ const pos = String(n.posizione || ""), cut = pos.lastIndexOf("#"); return cut > 0 && pos.slice(0, cut) === n.next ? num(pos.slice(cut+1)) : 0; }
 const order = new Intl.Collator("it", {numeric:true, sensitivity:"base"});
 
 /** The same data without any trace of who read what. */
-export const anonymous = snap => ({...snap, ricevuti:{}, notes:snap.notes.map(n => ({...n, stato:n.stato === "da-procurare" ? n.stato : "da-leggere", letto_fino_a:0, letto_vol:0, posizione:"", voto:null, visto:0}))});
+export const anonymous = snap => ({...snap, ricevuti:{}, stati:{}, profili:[], notes:snap.notes.map(n => ({...n, stato:n.stato === "da-procurare" ? n.stato : "da-leggere", letto_fino_a:0, letto_vol:0, posizione:"", voto:null, visto:0}))});
 
-/** What was read of a card, by the rules of the desktop app: {done: [bool per item], next: key or null, page}. */
-export function readState(n){
-  const pos = String(n.posizione || ""), cut = pos.lastIndexOf("#"), at = cut < 0 ? pos : pos.slice(0, cut), page = cut < 0 ? 0 : num(pos.slice(cut+1));
-  if (n.stato === "letto" && !at) return {done:n.items.map(() => true), next:null, page:0};
-  const ch = num(n.letto_fino_a), vol = num(n.letto_vol), here = at && n.items.some(i => i.key === at);
-  let done, next = null;
-  if (manga(n)){
-    done = n.items.map(i => i.kind === "chapter" ? i.num <= ch : i.kind === "volume" ? i.num <= vol : false);
-    if (here) next = at;
-    else {
-      const open = k => n.items.filter((i, j) => i.kind === k && !done[j]), c = open("chapter"), v = open("volume"), o = open("other");
-      if (v.length && (!c.length || c[0].num > Math.trunc(ch)+1)) next = v[0].key;
-      else if (c.length) next = c[0].key;
-      else if (o.length && !ch && !vol) next = o[0].key;
-    }
-  } else {
-    done = n.items.map((i, j) => j < Math.trunc(ch));
-    next = here ? at : n.items[Math.trunc(ch)]?.key ?? null;
-  }
-  return {done, next, page:here ? page : 0};
+/** The data as a profile of the desktop app sees them, with what other devices have read and the PC does not know yet:
+    `boxes` are the queues of all devices, this one included. */
+export function current(snap, boxes, profile){
+  const notes = globalThis.Logic.build(snap, {device:"", events:[]}, boxes, profile), ricevuti = {...snap.ricevuti};
+  for (const {device, events} of boxes) ricevuti[device] = Math.max(ricevuti[device] || 0, ...events.map(e => e.i));
+  return {...snap, notes:[...notes.values()], ricevuti};
 }
 
-/** Series made of cards, then the folders no card speaks of; `base` is the progress made on the PC. */
+/** Series made of the cards of current(), then the folders no card speaks of; `base` is the progress made on the PC. */
 export function fromCards(snap, folders, covers){
   const byPath = new Map(folders.flatMap(s => s.files.map(f => [f.path, f]))), used = new Set(), series = [], base = {done:new Set(), series:{}, acks:snap.ricevuti || {}};
   let missing = 0;
   for (const n of [...snap.notes].sort((a, b) => order.compare(a.gruppo || a.titolo || a.nome, b.gruppo || b.titolo || b.nome) || num(a.ordine)-num(b.ordine))){
-    const r = readState(n), files = [], idOf = {}, keys = {};
+    const files = [], idOf = {}, keys = {};
     n.items.forEach((i, j) => {
       const f = byPath.get(i.key.normalize("NFC"));
       if (!f){ missing += i.fmt === "cbz"; return; }
       files.push(f); used.add(f.id); idOf[i.key] = f.id; keys[f.id] = i.key;
-      if (r.done[j]) base.done.add(f.id);
+      if (n.marked[j].done) base.done.add(f.id);
     });
     const image = covers.get(n.cover);
     series.push({id:n.id, name:n.titolo || n.nome, group:n.gruppo || "", rtl:n.verso ? n.verso === "rtl" : manga(n),
       note:n, files, keys, other:n.items.length-files.length, cover:image && {...image, image:true}});
     // no known file: left out, and the first unread volume comes next
-    if (r.next === null || idOf[r.next]) base.series[n.id] = {t:(n.visto || 0)*1000, file:r.next && idOf[r.next], page:r.page, started:!!n.posizione || r.done.some(Boolean)};
+    if (n.next === null || idOf[n.next]) base.series[n.id] = {t:(n.visto || 0)*1000, file:n.next && idOf[n.next], page:pageOf(n), started:!!n.posizione || n.done > 0};
   }
   for (const s of folders){
     const files = s.files.filter(f => !used.has(f.id));

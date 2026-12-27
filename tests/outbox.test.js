@@ -16,6 +16,7 @@ test("outbox: reading becomes events, once, for the card it was read from", () =
   P.finish(p, one, "a", 3000); P.reach(p, one, "b", 2, 30, 4000); P.reach(p, folder, "z", 2, 30, 4000);
   assert.equal(O.collect(p, all, b, P.readInSplash), true); assert.equal(O.collect(p, all, b, P.readInSplash), false);
   assert.deepEqual(short(b), [[2, "p", "one", "K/a.cbz", 19], [3, "f", "one", "K/a.cbz", 20], [4, "p", "one", "K/b.cbz", 2]]);
+  const [q, g] = fresh(); P.finish(q, one, "a", 1000); O.collect(q, all, g, P.readInSplash, "guest"); assert.equal(g.events[0].pf, "guest");
   assert.match(b.device, /^[0-9a-f]{8}$/);
 });
 test("outbox: a mark by hand is one event, on the volume that was chosen", () => {
@@ -29,7 +30,7 @@ test("outbox: once confirmed, the desktop app has the last word", () => {
   P.finish(p, one, "a", 1000); P.reach(p, one, "b", 5, 9, 2000); O.collect(p, all, b, P.readInSplash);
   assert.deepEqual([P.isDone(p, "a"), P.status(p, one).page, P.status(p, one).touched], [true, 5, true]);
   P.setBase({done:new Set(), series:{}, acks:{[b.device]:1}}); assert.deepEqual([P.isDone(p, "a"), P.status(p, one).page], [false, 5]);
-  O.prune(b, P.acks()); assert.equal(b.events.length, 1);
+  O.prune(b, {[b.device]:1}); assert.equal(b.events.length, 1);
   P.setBase({done:new Set(), series:{}, acks:{[b.device]:2}}); assert.equal(P.status(p, one).touched, false);
   P.finish(p, one, "a", 3000); assert.equal(P.isDone(p, "a"), true);
 });
