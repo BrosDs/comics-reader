@@ -9,11 +9,11 @@ Every folder that holds CBZ files becomes a series. If the folder is used by the
 and reading paths are shown instead, and what the owner has read there counts as read here. What the owner reads here
 goes back to the desktop app, once allowed: the site leaves a `splash-telefono-<device>.json` file next to the data of
 Splash. Phones and browsers read each other's files too, so they agree even when the PC is off. The profiles of the
-desktop app can be chosen from the menu. `js/logic.js` holds the reading rules and is the same file in the reader for
-Android. Volumes are read with byte ranges, one page at a time, so a volume of some GB opens like a small one. Reading
-progress and the chosen folder are saved in the private folder that Google Drive reserves to the app in each account,
-hence they follow the account from one device to another. Lists and covers are kept in the browser, until "Esci"
-removes them.
+desktop app can be chosen from the menu. `js/logic.js` holds the reading rules and `js/views.js` the continuous
+scrolling and the thumbnails; both are the same files in the reader for Android. Volumes are read with byte ranges,
+one page at a time, so a volume of some GB opens like a small one. Reading progress and the chosen folder are saved in
+the private folder that Google Drive reserves to the app in each account, hence they follow the account from one
+device to another. Lists and covers are kept in the browser, until "Esci" removes them.
 
 Prototype: CBZ only, no reading offline. A Google sign-in lasts an hour, then one tap renews it.
 
@@ -29,11 +29,13 @@ While the Google project is in testing mode, only the accounts listed as test us
 ## Usage
 
 Sign in, open the comics folder and tap "Usa questa cartella". In the reader: tap the sides or swipe to turn, tap the
-centre for the bars, double tap or pinch to zoom. The bookmark button marks the page in view, with an optional text;
-vote and state are set in the panel of a series.
+centre for the bars, double tap or pinch to zoom. The page button switches between single page, two pages and
+continuous scrolling; the bars show the thumbnails of the pages. The bookmark button marks the page in view, with an
+optional text; vote and state are set in the panel of a series.
 
 ## Development
 
 - `npm test` runs the unit tests; `CBZ=/a.cbz:/b.cbz npm test` also compares real volumes with Python's `zipfile`.
 - `python3 tools/fake_google.py <folder>` serves the site with a fake Google, no account needed.
 - `tools/webkit_flow.py` drives the whole site in WebKit, the engine of Safari, without opening windows.
+  `tools/webkit_scroll.py` does the same for continuous scrolling and thumbnails.

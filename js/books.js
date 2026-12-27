@@ -3,9 +3,10 @@ import {openCbz, readPage} from "./cbz.js";
 import * as drive from "./drive.js";
 import {get, put} from "./store.js";
 
-const KEPT = 10;  // pages in memory
+const KEPT = 14;  // pages in memory
 const AHEAD = 3;  // pages fetched before they are asked for
 const COVER = 360;  // px, width
+const THUMB = 160;  // px, width
 
 const reader = file => (from, length) => drive.bytes(file.id, from, Math.min(length, file.size-from));
 const pages = new Map();  // "file/page" -> promise of {url, wide}; least recently used first
@@ -46,6 +47,13 @@ export async function page(n){
   return r;
 }
 
+/** Address of the thumbnail of a page of the open volume; who asks revokes it. */
+export async function thumb(n){
+  const book = index, held = await pages.get(`${book.id}/${n}`)?.catch(() => null);  // a page already here is not fetched again
+  const data = await shrink(held ? held.url : await readPage(book.read, book.pages[n]), THUMB);
+  return URL.createObjectURL(new Blob([data], {type:"image/jpeg"}));
+}
+
 const queue = [], covers = new Map(), urls = new Map();
 let busy = 0;
 const coverKey = file => `cover/${file.id}/${file.v}`;
@@ -71,15 +79,20 @@ async function work(){
   work();
 }
 async function reduce(file){
-  const read = reader(file), [first] = await openCbz(read, file.size), im = new Image();
+  const read = reader(file), [first] = await openCbz(read, file.size);
   if (!first) throw new Error("nessuna pagina");
-  im.src = URL.createObjectURL(await readPage(read, first));
+  return shrink(await readPage(read, first), COVER);
+}
+/* Bytes of an image, given as a Blob or as an address, reduced to a width. */
+async function shrink(image, width){
+  const im = new Image(), own = image instanceof Blob;
+  im.src = own ? URL.createObjectURL(image) : image;
   try{
     await im.decode();
     const c = document.createElement("canvas");
-    c.width = Math.min(COVER, im.naturalWidth); c.height = Math.round(c.width*im.naturalHeight/im.naturalWidth);
+    c.width = Math.min(width, im.naturalWidth); c.height = Math.round(c.width*im.naturalHeight/im.naturalWidth);
     c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
     const b = await new Promise(r => c.toBlob(r, "image/jpeg", .82));
     return await b.arrayBuffer();
-  }finally{ URL.revokeObjectURL(im.src); }
+  }finally{ if (own) URL.revokeObjectURL(im.src); }
 }
