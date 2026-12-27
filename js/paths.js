@@ -33,8 +33,8 @@ export const setMode = m => keep("mapmode", m);
 
 function listHTML(p){
   return `<ol class="steps">${p.passi.map((s, i) => {
-    const c = laneOf(p, s), lane = p.corsie.length && (!i || p.passi[i-1].corsia !== s.corsia) ? `<li class="lane" data-h="${c.tinta}">${esc(c.nome)}</li>` : "", text = [s.nota, advice(p, s)].filter(Boolean).join(" ");
-    return `${lane}<li class="${esc(s.stato)} ${p.nexts.includes(s.i) ? "next" : ""}" ${link(s)}><span class="knot"></span><span class="st">${esc(s.titolo)}</span>${s.facoltativo ? "<small>facoltativo</small>" : ""}${pill(s.stato)}${readable(p, s)}${text ? `<span class="nt">${esc(text)}</span>` : ""}</li>`; }).join("")}</ol>`;
+    const c = laneOf(p, s), lane = p.corsie.length && (!i || p.passi[i-1].corsia !== s.corsia) ? `<li class="lane" data-h="${c.tinta}">${esc(c.nome)}</li>` : "", text = [s.nota, advice(p, s)].filter(Boolean).join(" "), here = find(s.note_id);
+    return `${lane}<li class="${esc(s.stato)} ${p.nexts.includes(s.i) ? "next" : ""}" ${link(s)}><span class="knot"></span>${cover(here && (here.cover || here.files[0]), s.titolo)}<div class="sb"><span class="st">${esc(s.titolo)}</span>${s.facoltativo ? "<small>facoltativo</small>" : ""}${pill(s.stato)}${readable(p, s)}${text ? `<span class="nt">${esc(text)}</span>` : ""}</div></li>`; }).join("")}</ol>`;
 }
 function nodeHTML(p, s){
   const next = p.nexts.includes(s.i), here = find(s.note_id), soft = advice(p, s), label = next ? (here?.files.length ? "Puoi iniziare" : "Prossimo") : s.facoltativo ? "Facoltativo" : "", tip = [s.titolo, s.nota, advice(p, s)].filter(Boolean).join("\n");
