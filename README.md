@@ -6,13 +6,14 @@ covers or links to anybody's files. The folder can be anywhere the account has a
 In a shared folder everybody keeps their own progress.
 
 Every folder that holds CBZ files becomes a series. If the folder is used by the Splash desktop app, its cards, covers
-and reading paths are shown instead, and what the owner has read there counts as read here. What the owner reads here goes back to the desktop app, once
-allowed: the site leaves a `splash-telefono-<device>.json` file next to the data of Splash. Phones and
-browsers read each other's files too, so they agree even when the PC is off. The profiles of the desktop app can be
-chosen from the menu. `js/logic.js` holds the reading rules and is the same file in the reader for Android. Volumes are read with byte ranges, one page at a time, so a volume of
-some GB opens like a small one. Reading progress and the chosen folder are saved in the private folder that Google Drive
-reserves to the app in each account, hence they follow the account from one device to another. Lists and covers are kept
-in the browser, until "Esci" removes them.
+and reading paths are shown instead, and what the owner has read there counts as read here. What the owner reads here
+goes back to the desktop app, once allowed: the site leaves a `splash-telefono-<device>.json` file next to the data of
+Splash. Phones and browsers read each other's files too, so they agree even when the PC is off. The profiles of the
+desktop app can be chosen from the menu. `js/logic.js` holds the reading rules and is the same file in the reader for
+Android. Volumes are read with byte ranges, one page at a time, so a volume of some GB opens like a small one. Reading
+progress and the chosen folder are saved in the private folder that Google Drive reserves to the app in each account,
+hence they follow the account from one device to another. Lists and covers are kept in the browser, until "Esci"
+removes them.
 
 Prototype: CBZ only, no reading offline. A Google sign-in lasts an hour, then one tap renews it.
 
