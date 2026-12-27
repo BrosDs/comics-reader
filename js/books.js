@@ -1,0 +1,81 @@
+// Open volumes, pages fetched ahead and covers.
+import {openCbz, readPage} from "./cbz.js";
+import * as drive from "./drive.js";
+import {get, put} from "./store.js";
+
+const KEPT = 10;  // pages in memory
+const AHEAD = 3;  // pages fetched before they are asked for
+const COVER = 360;  // px, width
+
+const reader = file => (from, length) => drive.bytes(file.id, from, Math.min(length, file.size-from));
+const pages = new Map();  // "file/page" -> promise of {url, size}; least recently used first
+let index = {};
+
+/** Open a volume; returns its number of pages. */
+export async function openBook(file){
+  if (index.id !== file.id) index = {id:file.id, read:reader(file), pages:await openCbz(reader(file), file.size)};
+  return index.pages.length;
+}
+
+function fetchPage(book, n){
+  const k = `${book.id}/${n}`;
+  let p = pages.get(k);
+  pages.delete(k);
+  if (!p){
+    p = (async () => {
+      const blob = await readPage(book.read, book.pages[n]), im = new Image();
+      im.src = URL.createObjectURL(blob);
+      await im.decode();
+      return {url:im.src, size:blob.size};
+    })();
+    p.catch(() => pages.delete(k));  // a failure is retried, not remembered
+  }
+  pages.set(k, p);
+  for (const [old, q] of pages){
+    if (pages.size <= KEPT) break;
+    pages.delete(old);
+    q.then(r => URL.revokeObjectURL(r.url), () => {});
+  }
+  return p;
+}
+
+/** A page of the open volume: {url, size}. */
+export async function page(n){
+  const book = index, r = await fetchPage(book, n);
+  if (book === index) for (let k = n+1; k <= n+AHEAD && k < book.pages.length; k++) fetchPage(book, k).catch(() => {});
+  return r;
+}
+
+const queue = [], covers = new Map();
+let busy = 0;
+/** Address of the cover of a volume: its first page, reduced once and kept in this browser. */
+export function cover(file){
+  const k = `cover/${file.id}/${file.v}`;
+  if (!covers.has(k)) covers.set(k, new Promise((ok, no) => { queue.push([k, file, ok, no]); work(); }));
+  return covers.get(k);
+}
+async function work(){
+  if (busy >= 2 || !queue.length) return;  // two at a time: the page being read comes first
+  busy++;
+  const [k, file, ok, no] = queue.pop();  // the last asked for is the one on the screen
+  try{
+    let data = await get(k);
+    if (!data){ data = await reduce(file); await put(k, data); }
+    ok(URL.createObjectURL(new Blob([data], {type:"image/jpeg"})));
+  }catch(e){ covers.delete(k); no(e); }
+  busy--;
+  work();
+}
+async function reduce(file){
+  const read = reader(file), [first] = await openCbz(read, file.size), im = new Image();
+  if (!first) throw new Error("nessuna pagina");
+  im.src = URL.createObjectURL(await readPage(read, first));
+  try{
+    await im.decode();
+    const c = document.createElement("canvas");
+    c.width = Math.min(COVER, im.naturalWidth); c.height = Math.round(c.width*im.naturalHeight/im.naturalWidth);
+    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+    const b = await new Promise(r => c.toBlob(r, "image/jpeg", .82));
+    return await b.arrayBuffer();
+  }finally{ URL.revokeObjectURL(im.src); }
+}

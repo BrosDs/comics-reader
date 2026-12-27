@@ -1,0 +1,32 @@
+# splash-web — comic reader for the CBZ files on your own Google Drive
+
+A static site that reads comics from the Google Drive of whoever signs in. On an iPhone, open it in Safari and add it to
+the home screen. There is no server: the browser talks to Google directly, and the site contains no comics, titles,
+covers or links to anybody's files. It has no way to share a library: everybody reads their own.
+
+Every folder that holds CBZ files becomes a series. Volumes are read with byte ranges, one page at a time, so a volume of
+some GB opens like a small one. Reading progress and the chosen folder are saved in the private folder that Google Drive
+reserves to the app in each account, hence they follow the account from one device to another. Lists and covers are kept
+in the browser, until "Esci" removes them.
+
+Prototype: CBZ only, no reading offline. A Google sign-in lasts an hour, then one tap renews it.
+
+## Install
+
+1. In the Google Cloud console enable the Google Drive API and create an OAuth client of type *Web application*. Its
+   authorized redirect URI is the address of the site, with the final slash.
+2. Write the client id in `js/config.js`. It is public by design; there is no client secret in this flow, never add one.
+3. Publish the folder on any static host with HTTPS.
+
+While the Google project is in testing mode, only the accounts listed as test users can sign in (100 at most).
+
+## Usage
+
+Sign in, open the comics folder and tap "Usa questa cartella". In the reader: tap the sides or swipe to turn, tap the
+centre for the bars, double tap or pinch to zoom.
+
+## Development
+
+- `npm test` runs the unit tests; `CBZ=/a.cbz:/b.cbz npm test` also compares real volumes with Python's `zipfile`.
+- `python3 tools/fake_google.py <folder>` serves the site with a fake Google, no account needed.
+- `tools/webkit_flow.py` drives the whole site in WebKit, the engine of Safari, without opening windows.

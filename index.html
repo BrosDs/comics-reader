@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src https://www.googleapis.com; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121212">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Splash">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Splash</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-180.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<nav hidden>
+  <button data-tab="home" data-i="⌂">Inizio</button><button data-tab="lib" data-i="▦">Libreria</button><button data-tab="more" data-i="⋯">Altro</button>
+</nav>
+<div id="sheet"></div>
+<div id="renew"><span>L'accesso a Google è scaduto.</span><button class="pri">Rinnova</button></div>
+<div id="reader">
+  <div id="stage"><img id="img" alt="" draggable="false"></div>
+  <div id="wait"></div>
+  <div class="rb" id="top"><button id="close" aria-label="Chiudi">✕</button><b id="name"></b><button id="dir"></button></div>
+  <div class="rb" id="bot"><input type="range" id="seek" min="0" aria-label="Pagina"><span id="pos"></span></div>
+  <div id="end"><div></div></div>
+</div>
+<div id="ask"><div></div></div>
+<div id="toast"></div>
+</body>
+</html>
