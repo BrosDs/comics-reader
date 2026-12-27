@@ -1,7 +1,8 @@
 // Cards and reading paths of the Splash desktop app, for those who use it on the same comics folder.
 //
 // Splash leaves Schede/_telefono/libreria.json in the folder: {v:1, notes:[card], paths:[path]}, plus covers. With it
-// a series is a card instead of a folder, and what was read on the PC counts as read here. Nothing is written back.
+// a series is a card instead of a folder, and what was read on the PC counts as read here. What is read here
+// goes back through outbox.js.
 // In a folder shared by somebody else the cards count, their reading does not: see anonymous().
 
 const CLOSED = ["letto", "abbandonato"];
@@ -10,7 +11,7 @@ const manga = n => n.tipo === "manga";
 const order = new Intl.Collator("it", {numeric:true, sensitivity:"base"});
 
 /** The same data without any trace of who read what. */
-export const anonymous = snap => ({...snap, notes:snap.notes.map(n => ({...n, stato:n.stato === "da-procurare" ? n.stato : "da-leggere", letto_fino_a:0, letto_vol:0, posizione:"", voto:null, visto:0}))});
+export const anonymous = snap => ({...snap, ricevuti:{}, notes:snap.notes.map(n => ({...n, stato:n.stato === "da-procurare" ? n.stato : "da-leggere", letto_fino_a:0, letto_vol:0, posizione:"", voto:null, visto:0}))});
 
 /** What was read of a card, by the rules of the desktop app: {done: [bool per item], next: key or null, page}. */
 export function readState(n){
@@ -36,19 +37,19 @@ export function readState(n){
 
 /** Series made of cards, then the folders no card speaks of; `base` is the progress made on the PC. */
 export function fromCards(snap, folders, covers){
-  const byPath = new Map(folders.flatMap(s => s.files.map(f => [f.path, f]))), used = new Set(), series = [], base = {done:new Set(), series:{}};
+  const byPath = new Map(folders.flatMap(s => s.files.map(f => [f.path, f]))), used = new Set(), series = [], base = {done:new Set(), series:{}, acks:snap.ricevuti || {}};
   let missing = 0;
   for (const n of [...snap.notes].sort((a, b) => order.compare(a.gruppo || a.titolo || a.nome, b.gruppo || b.titolo || b.nome) || num(a.ordine)-num(b.ordine))){
-    const r = readState(n), files = [], idOf = {};
+    const r = readState(n), files = [], idOf = {}, keys = {};
     n.items.forEach((i, j) => {
       const f = byPath.get(i.key.normalize("NFC"));
       if (!f){ missing += i.fmt === "cbz"; return; }
-      files.push(f); used.add(f.id); idOf[i.key] = f.id;
+      files.push(f); used.add(f.id); idOf[i.key] = f.id; keys[f.id] = i.key;
       if (r.done[j]) base.done.add(f.id);
     });
     const image = covers.get(n.cover);
     series.push({id:n.id, name:n.titolo || n.nome, group:n.gruppo || "", rtl:n.verso ? n.verso === "rtl" : manga(n),
-      note:n, files, other:n.items.length-files.length, cover:image && {...image, image:true}});
+      note:n, files, keys, other:n.items.length-files.length, cover:image && {...image, image:true}});
     // no known file: left out, and the first unread volume comes next
     if (r.next === null || idOf[r.next]) base.series[n.id] = {t:(n.visto || 0)*1000, file:r.next && idOf[r.next], page:r.page, started:!!n.posizione || r.done.some(Boolean)};
   }

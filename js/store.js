@@ -1,6 +1,8 @@
 // Data kept in this browser, separately for each Google account, and the exchange of the progress with Drive.
+import {canWrite} from "./auth.js";
 import * as drive from "./drive.js";
-import {empty, merge, same} from "./progress.js";
+import * as outbox from "./outbox.js";
+import {acks, empty, merge, readInSplash, same} from "./progress.js";
 
 const FILE = "progress.json";
 const DELAY = 4000;  // ms between the last change and the upload
@@ -63,6 +65,28 @@ export function changed(){
   timer = setTimeout(() => sync().catch(() => {}), DELAY);  // sent with the next change or at the next start
 }
 
+/* The queue is read and written at once, never kept in memory: another tab may be using it. */
+const mail = () => { try{ return JSON.parse(localStorage.getItem(key("outbox"))) || outbox.box(); }catch{ return outbox.box(); } };
+const keepMail = b => localStorage.setItem(key("outbox"), JSON.stringify(b));
+function queue(){
+  const b = mail();
+  S.progress = structuredClone(S.progress);  // the copy before the exchange stays as it was
+  if (outbox.collect(S.progress, S.library, b, readInSplash)){ keepMail(b); keep(); }
+}
+/* Leave the queue in the folder of the desktop app; what fails is sent with the next exchange. */
+const deliver = () => navigator.locks.request("outbox", async () => {
+  const b = mail(), k = key("outbox"), name = `splash-telefono-${b.device}.json`;
+  if (b.sent === b.last) return;
+  outbox.prune(b, acks());
+  const data = {device:b.device, events:b.events}, refused = e => { if (![403, 404].includes(e.status)) throw e; };
+  let id = b.file && await drive.save(name, b.file, data).catch(refused);
+  id ||= await drive.save(name, null, data, S.cards.folder).catch(refused);
+  id ||= await drive.save(name, null, data, "root");  // Splash looks there too
+  const now = JSON.parse(localStorage.getItem(k));
+  if (!now) return;  // signed out in the meantime
+  localStorage.setItem(k, JSON.stringify({...now, file:id, sent:b.last, events:now.events.filter(e => e.i > b.last || b.events.some(x => x.i === e.i))}));
+});
+
 /** Merge with the copy on Drive, both ways; one exchange at a time. Resolves to true when news came from Drive. */
 export function sync(){
   clearTimeout(timer);
@@ -73,9 +97,12 @@ export function sync(){
     if (S.account?.id !== id) return false;
     const before = S.progress;
     S.progress = merge(before, remote);
+    const news = !same(before, S.progress), linked = S.cards?.mine && S.library && canWrite();
+    if (linked) queue();
     keep();
-    if (!same(S.progress, good[0]?.data || empty())) await drive.savePrivate(FILE, (good[0] || files[0])?.id, S.progress);
-    return !same(before, S.progress);
+    if (!same(S.progress, good[0]?.data || empty())) await drive.save(FILE, (good[0] || files[0])?.id, S.progress);
+    if (linked) await deliver();
+    return news;
   });
   running = next;
   return next;

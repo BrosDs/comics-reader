@@ -1,5 +1,5 @@
 // Screens and navigation. The browser history holds the route {tab, series, file}, so its back gesture works.
-import {LoginNeeded, configured, finishLogin, login} from "./auth.js";
+import {LoginNeeded, canWrite, configured, finishLogin, login} from "./auth.js";
 import * as cards from "./cards.js";
 import {cover, watch} from "./covers.js";
 import * as drive from "./drive.js";
@@ -28,7 +28,11 @@ function message(text, label, act){
   $("#app").innerHTML = `<div class="msg"><p>${esc(text)}</p>${label ? `<button class="btn pri">${esc(label)}</button>` : ""}</div>`;
   if (label) $("#app button").onclick = act;
 }
-const signIn = () => login({tab:route.tab, series:route.series, file:route.file}, S.account?.email);
+const here = () => ({tab:route.tab, series:route.series, file:route.file});
+const signIn = () => login(here(), S.account?.email);
+const connect = () => login(here(), S.account.email, true);
+/* Reading can go back to the desktop app, but the permission to leave it a file is missing. */
+const unlinked = () => S.cards?.mine && !canWrite();
 function welcome(error){
   if (!configured()) message("Manca l'identificativo Google del sito: va scritto in js/config.js.");
   else message(error || "Leggi i fumetti che hai su Google Drive. Il sito non ha un server: i tuoi file e i tuoi progressi restano nel tuo account.", "Accedi con Google", signIn);
@@ -108,16 +112,16 @@ async function fetchCards(){
   for (const name of ["Schede", "_telefono"]) if (!(at = await drive.child(at.id, name))) return null;
   const inside = await drive.entries(at.id), file = inside.find(f => f.name === "libreria.json"), images = inside.find(f => f.folder && f.name === "copertine");
   if (!file) return null;
-  if (S.cards?.v === file.v) return S.cards;
+  if (S.cards?.v === file.v && S.cards.folder) return S.cards;
   const [json, covers] = await Promise.all([drive.bytes(file.id, 0, file.size), images ? drive.entries(images.id) : []]);
   const snap = JSON.parse(new TextDecoder().decode(json));
   if (snap.v !== 1) return null;
-  return {v:file.v, snap:file.mine ? snap : cards.anonymous(snap), covers:covers.map(({id, name, size, v}) => [name, {id, size, v}])};
+  return {v:file.v, folder:at.id, mine:file.mine, snap:file.mine ? snap : cards.anonymous(snap), covers:covers.map(({id, name, size, v}) => [name, {id, size, v}])};
 }
 /* Resolves to true when the desktop app has written something new. */
 async function loadCards(){
   const data = await fetchCards();
-  if (data?.v === S.cards?.v) return false;
+  if (data === S.cards) return false;
   S.cards = data; await put("cards", data);
   if (assemble()) await scan();  // volumes added on the PC after the last scan
   return true;
@@ -175,7 +179,8 @@ const VIEWS = {
     const numbers = [[n(["in-lettura", "in-pari"]), "in lettura / in pari"], [n(["da-leggere"]), "da leggere"], [all.reduce((x, [s, t, st]) => x+(["in-lettura", "in-pari", "da-leggere"].includes(st) ? left(s, t) : 0), 0), "file da leggere"],
       ...(S.cards ? [[n(["da-procurare"]), "saghe da procurare"], [S.library.reduce((x, s) => x+(Number(s.note?.n_mancanti) || 0), 0), "capitoli mancanti"]] : []), [n(["letto"]), "letti"]];
     const steps = pathList().flatMap(p => p.nexts.map(i => [p, p.passi[i]]));
-    return `<div class="stats">${numbers.map(([v, l]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("")}</div>
+    const offer = unlinked() && !localStorage.getItem("alone") ? '<div class="callout offer"><span>Quello che leggi qui non arriva ancora a Splash sul PC. Google ti chiederà il permesso di salvare un file nel tuo Drive.</span><button class="btn sm pri" data-link="1">Collega</button><button class="btn sm" data-link="">Non ora</button></div>' : "";
+    return `${offer}<div class="stats">${numbers.map(([v, l]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("")}</div>
       <h2>Continua a leggere</h2>${reading.length ? `<div class="grid">${reading.map(card).join("")}</div>` : '<div class="empty">Niente in corso. Scegli qualcosa dalla coda qui sotto.</div>'}
       <h2>Prossimi in coda</h2>${queue.length ? `<div class="grid">${queue.map(card).join("")}</div>` : '<div class="empty">La coda è vuota.</div>'}` +
       (steps.length ? `<h2>Prossimo passo nei percorsi</h2><table><thead><tr><th class="w-t">Percorso</th><th>Prossimo passo</th><th class="w-st">Stato</th><th class="w-go"></th></tr></thead><tbody>${steps.map(([p, s]) => { const h = find(s.note_id);
@@ -258,7 +263,7 @@ reader.setup({
     const {next} = status(s);
     return next ? [[`Prossimo: ${next.name}`, () => openFile(next)]] : [];
   },
-  direction(id, f, rtl){ S.progress.series[id] = {file:f.id, page:0, ...S.progress.series[id], t:Date.now(), rtl}; changed(); },
+  direction(id, f, rtl){ S.progress.series[id] = {file:f.id, page:status(find(id)).page, ...S.progress.series[id], t:Date.now(), rtl}; changed(); },
   failed: e => e instanceof LoginNeeded ? ["L'accesso a Google è scaduto: dura un'ora.", "Rinnova l'accesso", signIn] : [e.message],
 });
 
@@ -279,8 +284,9 @@ $("#scan").onclick = e => {
 };
 $("#account").onclick = async () => {
   const volumes = S.library.reduce((n, s) => n+s.files.length, 0);
-  const a = await ask(`${S.account.email}\nCartella: ${S.progress.root?.name}\n${S.library.length} serie, ${volumes} volumi`, [["Cambia cartella", "folder"], ["Privacy", "privacy.html"], ["Termini", "terms.html"], ["Esci e cancella i dati da questo browser", "out"]]);
+  const a = await ask(`${S.account.email}\nCartella: ${S.progress.root?.name}\n${S.library.length} serie, ${volumes} volumi${S.cards?.mine ? `\nSplash sul PC: ${canWrite() ? "collegato" : "non riceve quello che leggi qui"}` : ""}`, [...(unlinked() ? [["Collega a Splash", "link"]] : []), ["Cambia cartella", "folder"], ["Privacy", "privacy.html"], ["Termini", "terms.html"], ["Esci e cancella i dati da questo browser", "out"]]);
   if (a === "folder") return choose();
+  if (a === "link") return connect();
   if (a?.endsWith(".html")) return location.assign(a);
   if (a !== "out") return;
   await sync().catch(() => {});  // the progress already saved stays in the Google account
@@ -288,8 +294,10 @@ $("#account").onclick = async () => {
 };
 $("#scrim").onclick = () => history.back();
 $("#app").addEventListener("click", e => {
-  const t = e.target.closest("[data-read],[data-mapmode],[data-series]");
+  const t = e.target.closest("[data-link],[data-read],[data-mapmode],[data-series]");
   if (!t || !S.library) return;
+  if (t.dataset.link) return connect();
+  if (t.dataset.link === ""){ localStorage.setItem("alone", "1"); return render(); }
   if (t.dataset.mapmode){ paths.setMode(t.dataset.mapmode); return render(); }
   if (t.dataset.read) return read(find(t.dataset.read));
   go({...route, series:t.dataset.series});

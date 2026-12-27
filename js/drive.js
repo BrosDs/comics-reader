@@ -1,4 +1,4 @@
-// Client of the Google Drive v3 API: reads the user's files, writes only the private folder of the app.
+// Client of the Google Drive v3 API: reads the user's files, writes the private folder of the app and the file for the desktop app.
 import {API} from "./config.js";
 import {LoginNeeded, invalidate, token} from "./auth.js";
 
@@ -109,11 +109,11 @@ export async function privateFiles(name){
   return Promise.all(files.map(async f => ({id:f.id, data:await (await call(`/drive/v3/files/${f.id}?alt=media`)).json().catch(() => null)})));
 }
 
-/** Create (no id) or replace a JSON document in the private folder of the app. */
-export async function savePrivate(name, id, data){
+/** Create (no id) or replace a JSON document, by default in the private folder of the app; returns its id. */
+export async function save(name, id, data, parent = "appDataFolder"){
   const json = JSON.stringify(data);
-  if (id) return void await call(`/upload/drive/v3/files/${id}?uploadType=media&fields=id`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:json});
+  if (id) return (await (await call(`/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media&fields=id`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:json})).json()).id;
   const part = "Content-Type: application/json; charset=UTF-8\r\n\r\n";
-  await call("/upload/drive/v3/files?uploadType=multipart&fields=id", {method:"POST", headers:{"Content-Type":"multipart/related; boundary=comics"},
-    body:`--comics\r\n${part}${JSON.stringify({name, parents:["appDataFolder"]})}\r\n--comics\r\n${part}${json}\r\n--comics--`});
+  return (await (await call("/upload/drive/v3/files?uploadType=multipart&fields=id", {method:"POST", headers:{"Content-Type":"multipart/related; boundary=comics"},
+    body:`--comics\r\n${part}${JSON.stringify({name, parents:[parent]})}\r\n--comics\r\n${part}${json}\r\n--comics--`})).json()).id;
 }

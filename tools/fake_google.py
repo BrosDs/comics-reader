@@ -4,8 +4,9 @@
 
 The site is served on `port` and Google on `port` + 1, so that the browser applies the same cross-origin checks as in
 production. Every visitor is signed in at once; the private folder of the app lives in memory. File ids are relative
-paths, "root" is <folder>; what is inside <folder>/.shared belongs to somebody else and is shared with the user. GET /expire on the Google side makes the current tokens invalid, GET /private shows the
-saved documents.
+paths, "root" is <folder>; what is inside <folder>/.shared belongs to somebody else and is
+shared with the user. GET /expire on the Google side makes the current tokens invalid, GET /private shows the saved
+documents. Files for the desktop app are really written in <folder>, only with --write.
 """
 from __future__ import annotations
 
@@ -61,7 +62,10 @@ class Google(BaseHTTPRequestHandler):
     root: Path
     delay: float
     site: str
+    write: bool
     tokens: set[str] = set()
+    writers: set[str] = set()  # tokens allowed to create files
+    created: set[str] = set()
     private: dict[str, bytes] = {}
     issued = 0
 
@@ -80,6 +84,8 @@ class Google(BaseHTTPRequestHandler):
             Google.issued += 1
             token = f"token{Google.issued}"
             self.tokens.add(token)
+            if q["scope"].endswith("drive.file"):
+                self.writers.add(token)
             back = {"access_token": token, "expires_in": 3599, "scope": q["scope"], "state": q["state"], "token_type": "Bearer"}
             self.send_response(302)
             self.send_header("Location", q["redirect_uri"] + "#" + urllib.parse.urlencode(back))
@@ -111,7 +117,13 @@ class Google(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         if self.allowed():
             meta, content = (x.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n") for x in body.split(b"--comics")[1:3])
-            if json.loads(meta)["parents"] != ["appDataFolder"]:
+            meta = json.loads(meta)
+            if meta["parents"] != ["appDataFolder"] and self.may_write():
+                name = str(Path(*meta["parents"], meta["name"]))
+                self.created.add(name)
+                (self.root / name).write_bytes(content)
+                return self.reply(200, {"id": name})
+            if meta["parents"] != ["appDataFolder"]:
                 return self.reply(403, {"error": {"message": "insufficient permissions"}})
             self.private[f"private{len(self.private)}"] = content
             self.reply(200, {"id": f"private{len(self.private) - 1}"})
@@ -120,11 +132,18 @@ class Google(BaseHTTPRequestHandler):
         """Replace a document of the private folder."""
         body = self.rfile.read(int(self.headers["Content-Length"]))
         if self.allowed():
-            name = urllib.parse.urlsplit(self.path).path.removeprefix("/upload/drive/v3/files/")
+            name = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path.removeprefix("/upload/drive/v3/files/"))
+            if name in self.created and self.may_write():
+                (self.root / name).write_bytes(body)
+                return self.reply(200, {"id": name})
             if name not in self.private:
                 return self.reply(403, {"error": {"message": "insufficient permissions"}})
             self.private[name] = body
             self.reply(200, {"id": name})
+
+    def may_write(self) -> bool:
+        """Check that files can be created, by the options and by the consent of the user."""
+        return self.write and self.headers.get("Authorization", "").removeprefix("Bearer ") in self.writers
 
     def allowed(self) -> bool:
         """Check the token, after the simulated network delay."""
@@ -177,6 +196,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("folder", type=Path, help="folder that plays the part of My Drive")
     p.add_argument("--port", type=int, default=8788, help="port of the site; Google gets the next one")
     p.add_argument("--delay", type=float, default=0.1, help="seconds added to every answer of Google")
+    p.add_argument("--write", action="store_true", help="let the site leave files for the desktop app in the folder")
     return p
 
 
@@ -184,7 +204,7 @@ def main() -> None:
     """Serve until interrupted, on this computer only."""
     a = build_parser().parse_args()
     Site.google, Google.site = f"http://localhost:{a.port + 1}", f"http://localhost:{a.port}"
-    Google.root, Google.delay = a.folder.resolve(), a.delay
+    Google.root, Google.delay, Google.write = a.folder.resolve(), a.delay, a.write
     google = ThreadingHTTPServer(("127.0.0.1", a.port + 1), Google)
     threading.Thread(target=google.serve_forever, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", a.port), functools.partial(Site, directory=str(SITE))).serve_forever()
