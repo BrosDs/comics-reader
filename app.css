@@ -43,3 +43,5 @@ nav button::before{content:attr(data-i);display:block;font-size:19px;line-height
 .big .side .cover{width:92px}
 #renew{position:fixed;left:0;right:0;bottom:calc(60px + env(safe-area-inset-bottom));z-index:6;background:var(--panel2);padding:10px 16px;display:none;align-items:center;gap:12px}#renew.on{display:flex}#renew span{flex:1;font-size:13.5px}
 #q{font-size:16px}  /* below 16px Safari zooms the page when the field is tapped */
+.doc{max-width:680px;margin:0 auto;padding:20px 20px 48px;height:auto;-webkit-user-select:text;user-select:text}.doc h1{white-space:normal;font-size:24px}.doc h2{margin:28px 0 8px;font-size:16px;color:var(--text)}
+.doc a,.legal a{color:var(--acc)}.doc li{margin:8px 0}.legal{margin-top:40px;font-size:13px}

@@ -23,8 +23,9 @@ function message(text, label, act){
 }
 const signIn = () => login({series:route.series, file:route.file}, S.account?.email);
 function welcome(error){
-  if (!configured()) return message("Manca l'identificativo Google del sito: va scritto in js/config.js.");
-  message(error || "Leggi i fumetti che hai sul tuo Google Drive. Il sito non ha un server: i tuoi file e i tuoi progressi restano nel tuo account.", "Accedi con Google", signIn);
+  if (!configured()) message("Manca l'identificativo Google del sito: va scritto in js/config.js.");
+  else message(error || "Leggi i fumetti che hai sul tuo Google Drive. Il sito non ha un server: i tuoi file e i tuoi progressi restano nel tuo account.", "Accedi con Google", signIn);
+  $(".msg").insertAdjacentHTML("beforeend", '<p class="legal"><a href="privacy.html">Privacy</a> · <a href="terms.html">Termini</a></p>');
 }
 /* A token lasts an hour: what is already on the screen stays usable, and a bar offers to renew it. */
 function failed(e){
