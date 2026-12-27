@@ -7,14 +7,17 @@ const DELAY = 4000;  // ms between the last change and the upload
 
 let db, timer, running = Promise.resolve();
 
-/** Account in use, its library, the folder it was read from and its progress. */
-export const S = {account:null, library:null, scanned:null, progress:empty()};
+/** Account in use, its library, the folder it was read from, the series by folder, the data of Splash and the progress. */
+export const S = {account:null, library:null, scanned:null, folders:null, cards:null, progress:empty()};
 
 const ask = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 async function table(mode){
   if (!db){
-    const r = indexedDB.open("comics-reader", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    const r = indexedDB.open("comics-reader", 2);
+    r.onupgradeneeded = () => {  // everything in it can be read again from Drive
+      if (r.result.objectStoreNames.contains("kv")) r.result.deleteObjectStore("kv");
+      r.result.createObjectStore("kv");
+    };
     db = await ask(r);
   }
   return db.transaction("kv", mode).objectStore("kv");
@@ -32,7 +35,8 @@ export async function open(){
 async function load(){
   try{ S.progress = {...empty(), ...JSON.parse(localStorage.getItem(key("progress")))}; }catch{ S.progress = empty(); }
   const kept = await get("library").catch(() => null);
-  S.library = kept?.series || null; S.scanned = kept?.root || null;
+  S.folders = kept?.series || null; S.scanned = kept?.root || null;
+  S.cards = await get("cards").catch(() => null) || null;
 }
 
 /** After a sign-in: switch to that account. */

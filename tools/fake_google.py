@@ -4,7 +4,7 @@
 
 The site is served on `port` and Google on `port` + 1, so that the browser applies the same cross-origin checks as in
 production. Every visitor is signed in at once; the private folder of the app lives in memory. File ids are relative
-paths, "root" is <folder>. GET /expire on the Google side makes the current tokens invalid, GET /private shows the
+paths, "root" is <folder>; what is inside <folder>/.shared belongs to somebody else and is shared with the user. GET /expire on the Google side makes the current tokens invalid, GET /private shows the
 saved documents.
 """
 from __future__ import annotations
@@ -139,12 +139,16 @@ class Google(BaseHTTPRequestHandler):
         if q.get("spaces") == "appDataFolder":
             return [{"id": k} for k in self.private]
         out = []
-        for parent in re.findall(r"'([^']*)' in parents", q["q"]):
+        shared = [".shared"] if "sharedWithMe=true" in q["q"] else []
+        for parent in shared or re.findall(r"'([^']*)' in parents", q["q"]):
             for p in sorted((self.root if parent == "root" else self.root / parent).iterdir()):
-                if "mimeType=" in q["q"] and not p.is_dir():
+                name = re.search(r"name='([^']*)'", q["q"])
+                hidden = parent == "root" and p.name == ".shared"
+                if hidden or "mimeType=" in q["q"] and not p.is_dir() or name and p.name != name[1]:
                     continue
                 s = p.stat()
                 out.append({"id": str(p.relative_to(self.root)), "name": p.name, "size": str(s.st_size), "parents": [parent],
+                            "ownedByMe": not str(p.relative_to(self.root)).startswith(".shared"),
                             "mimeType": FOLDER if p.is_dir() else "application/octet-stream",
                             "modifiedTime": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(s.st_mtime))})
         return out

@@ -8,7 +8,7 @@ const AHEAD = 3;  // pages fetched before they are asked for
 const COVER = 360;  // px, width
 
 const reader = file => (from, length) => drive.bytes(file.id, from, Math.min(length, file.size-from));
-const pages = new Map();  // "file/page" -> promise of {url, size}; least recently used first
+const pages = new Map();  // "file/page" -> promise of {url, wide}; least recently used first
 let index = {};
 
 /** Open a volume; returns its number of pages. */
@@ -26,7 +26,7 @@ function fetchPage(book, n){
       const blob = await readPage(book.read, book.pages[n]), im = new Image();
       im.src = URL.createObjectURL(blob);
       await im.decode();
-      return {url:im.src, size:blob.size};
+      return {url:im.src, wide:im.naturalWidth > im.naturalHeight};
     })();
     p.catch(() => pages.delete(k));  // a failure is retried, not remembered
   }
@@ -39,29 +39,33 @@ function fetchPage(book, n){
   return p;
 }
 
-/** A page of the open volume: {url, size}. */
+/** A page of the open volume: {url, wide}. */
 export async function page(n){
   const book = index, r = await fetchPage(book, n);
   if (book === index) for (let k = n+1; k <= n+AHEAD && k < book.pages.length; k++) fetchPage(book, k).catch(() => {});
   return r;
 }
 
-const queue = [], covers = new Map();
+const queue = [], covers = new Map(), urls = new Map();
 let busy = 0;
-/** Address of the cover of a volume: its first page, reduced once and kept in this browser. */
+const coverKey = file => `cover/${file.id}/${file.v}`;
+/** Address of a cover if it is ready. */
+export const coverNow = file => urls.get(coverKey(file));
+/** Address of the cover of a volume: its first page, reduced once and kept in this browser. An `image` is taken as it is. */
 export function cover(file){
-  const k = `cover/${file.id}/${file.v}`;
+  const k = coverKey(file);
   if (!covers.has(k)) covers.set(k, new Promise((ok, no) => { queue.push([k, file, ok, no]); work(); }));
   return covers.get(k);
 }
 async function work(){
-  if (busy >= 2 || !queue.length) return;  // two at a time: the page being read comes first
+  if (busy >= 4 || !queue.length) return;  // a few at a time: the page being read comes first
   busy++;
   const [k, file, ok, no] = queue.pop();  // the last asked for is the one on the screen
   try{
     let data = await get(k);
-    if (!data){ data = await reduce(file); await put(k, data); }
-    ok(URL.createObjectURL(new Blob([data], {type:"image/jpeg"})));
+    if (!data){ data = file.image ? (await drive.bytes(file.id, 0, file.size)).buffer : await reduce(file); await put(k, data); }
+    urls.set(k, URL.createObjectURL(new Blob([data], {type:"image/jpeg"})));
+    ok(urls.get(k));
   }catch(e){ covers.delete(k); no(e); }
   busy--;
   work();

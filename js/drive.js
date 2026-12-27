@@ -2,7 +2,7 @@
 import {API} from "./config.js";
 import {LoginNeeded, invalidate, token} from "./auth.js";
 
-const FOLDER = "application/vnd.google-apps.folder";
+const FOLDER = "application/vnd.google-apps.folder", SHORTCUT = "application/vnd.google-apps.shortcut";
 const TRIES = 4;
 const PARENTS = 30;  // folders listed by one request; the query has a length limit
 const PARALLEL = 4;  // requests at a time
@@ -53,14 +53,25 @@ export async function account(){
 /** Folders and files inside some folders, with `parent` and `folder` set. */
 async function children(ids){
   const files = await list({q:`trashed=false and (${ids.map(i => `'${i}' in parents`).join(" or ")})`,
-    fields:"nextPageToken,files(id,name,mimeType,size,modifiedTime,parents)"});
-  return files.map(f => ({id:f.id, name:f.name, folder:f.mimeType === FOLDER, size:Number(f.size || 0), v:f.modifiedTime, parent:f.parents?.[0]}));
+    fields:"nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,ownedByMe)"});
+  return files.map(f => ({id:f.id, name:f.name, folder:f.mimeType === FOLDER, size:Number(f.size || 0), v:f.modifiedTime, parent:f.parents?.[0], mine:!!f.ownedByMe}));
 }
 
-/** Subfolders of a folder, by name. */
+/** Entries of one folder. */
+export const entries = id => children([id]);
+
+/** Entry with a given name in a folder, or undefined. */
+export async function child(parent, name){
+  const [f] = await list({q:`trashed=false and name='${name}' and '${parent}' in parents`, fields:"nextPageToken,files(id,name,size,modifiedTime)"});
+  return f && {id:f.id, name:f.name, size:Number(f.size || 0), v:f.modifiedTime};
+}
+
+/** Folders inside a folder, or shared with the user when there is no id; shortcuts to folders count as folders. */
 export async function subfolders(id){
-  const files = await list({q:`trashed=false and mimeType='${FOLDER}' and '${id}' in parents`, fields:"nextPageToken,files(id,name)"});
-  return files.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+  const files = await list({q:`trashed=false and (mimeType='${FOLDER}' or mimeType='${SHORTCUT}') and ${id ? `'${id}' in parents` : "sharedWithMe=true"}`,
+    fields:"nextPageToken,files(id,name,mimeType,shortcutDetails(targetId,targetMimeType))"});
+  return files.filter(f => f.mimeType === FOLDER || f.shortcutDetails?.targetMimeType === FOLDER)
+    .map(f => ({id:f.shortcutDetails?.targetId || f.id, name:f.name})).sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
 }
 
 /** Everything below a folder, level by level; `found(n)` reports the number of entries so far. */

@@ -1,34 +1,41 @@
 // Screens and navigation. The browser history holds the route {tab, series, file}, so its back gesture works.
 import {LoginNeeded, configured, finishLogin, login} from "./auth.js";
-import * as books from "./books.js";
+import * as cards from "./cards.js";
+import {cover, watch} from "./covers.js";
 import * as drive from "./drive.js";
 import {buildLibrary} from "./library.js";
+import * as paths from "./paths.js";
+import * as picker from "./picker.js";
 import * as progress from "./progress.js";
 import * as reader from "./reader.js";
 import {S, changed, forget, open, put, sync, useAccount} from "./store.js";
-import {$, ask, esc, size, toast} from "./ui.js";
+import {$, applyStyles, ask, esc, toast} from "./ui.js";
 
-const FRESH = 60e3;  // ms between two looks at the progress on Drive
-let route = {tab:"home"}, query = "", trail = null, lastLook = 0;
+const FRESH = 60e3;  // ms between two looks at Drive
+const STATES = ["in-lettura", "in-pari", "da-leggere", "in-pausa", "da-procurare", "letto", "abbandonato"];
+const order = new Intl.Collator("it", {numeric:true, sensitivity:"base"});
+let route = {tab:"home"}, query = "", lastLook = 0;
 
 const find = id => S.library?.find(s => s.id === id);
-const seriesOf = file => S.library.find(s => s.files.some(f => f.id === file.id));
 const status = s => progress.status(S.progress, s);
+const stateOf = s => cards.stateOf(s, status(s));
+const pathList = () => S.cards ? cards.pathStates(S.cards.snap, find, status) : [];
+const lock = () => document.documentElement.classList.toggle("lock", !!(route.series || route.file));
 
 /* --- Messages and sign-in --- */
 function message(text, label, act){
-  $("nav").hidden = true; $("#sheet").classList.remove("on");
-  $("#app").innerHTML = `<div class="msg"><p>${esc(text)}</p>${label ? `<button class="pri">${esc(label)}</button>` : ""}</div>`;
+  $("#head").hidden = true;
+  $("#app").innerHTML = `<div class="msg"><p>${esc(text)}</p>${label ? `<button class="btn pri">${esc(label)}</button>` : ""}</div>`;
   if (label) $("#app button").onclick = act;
 }
-const signIn = () => login({series:route.series, file:route.file}, S.account?.email);
+const signIn = () => login({tab:route.tab, series:route.series, file:route.file}, S.account?.email);
 function welcome(error){
   if (!configured()) message("Manca l'identificativo Google del sito: va scritto in js/config.js.");
-  else message(error || "Leggi i fumetti che hai sul tuo Google Drive. Il sito non ha un server: i tuoi file e i tuoi progressi restano nel tuo account.", "Accedi con Google", signIn);
-  $(".msg").insertAdjacentHTML("afterbegin", '<img class="logo" src="icons/icon-512.png" alt=""><h1>Comics Reader</h1>');
+  else message(error || "Leggi i fumetti che hai su Google Drive. Il sito non ha un server: i tuoi file e i tuoi progressi restano nel tuo account.", "Accedi con Google", signIn);
+  $(".msg").insertAdjacentHTML("afterbegin", '<img class="big" src="icons/icon-512.png" alt=""><h1>Comics Reader</h1>');
   $(".msg").insertAdjacentHTML("beforeend", '<p class="legal"><a href="privacy.html">Privacy</a> · <a href="terms.html">Termini</a></p>');
 }
-/* A token lasts an hour: what is already on the screen stays usable, and a bar offers to renew it. */
+/* A token lasts an hour: what is already on the screen stays usable, and a box offers to renew it. */
 function failed(e){
   if (e instanceof LoginNeeded) return S.library ? $("#renew").classList.add("on") : welcome();
   if (S.library) toast(e.message); else message(e.message, "Riprova", start);
@@ -47,13 +54,13 @@ async function start(){
       await useAccount(a);
       if (other) answer.back = null;
     }
-    history.replaceState(route = {tab:"home"}, "");
-    if (S.library){ render(); restore(answer?.back); }
+    history.replaceState(route = {tab:answer?.back?.tab || localStorage.getItem("tab") || "home"}, "");
+    if (S.folders){ assemble(); render(); restore(answer?.back); }
     lastLook = Date.now();
     const news = await sync(), root = S.progress.root;
-    if (!root) return pick([{id:"root", name:"Il mio Drive"}]);
+    if (!root) return choose();
     if (!S.library || S.scanned !== root.id) await scan();
-    else if (news && !reader.reading()) render();
+    else if (await loadCards() || news) redraw();
   }catch(e){ failed(e); }
 }
 function restore(back){
@@ -65,92 +72,155 @@ function restore(back){
 async function look(){
   if (!S.library || Date.now()-lastLook < FRESH) return;
   lastLook = Date.now();
-  try{ if (await sync() && !reader.reading() && !trail) render(); }catch(e){ if (e instanceof LoginNeeded) failed(e); }
+  try{
+    const news = await sync();
+    if (await loadCards() || news) redraw();
+  }catch(e){ if (e instanceof LoginNeeded) failed(e); }
 }
 
 /* --- Choice and scan of the folder --- */
-async function pick(t){
-  trail = t;
-  const here = t.at(-1);
-  message("Carico le cartelle…");
-  try{
-    const folders = await drive.subfolders(here.id);
-    if (trail !== t) return;
-    $("#app").innerHTML = `<header>${t.length > 1 || S.library ? '<button id="up" aria-label="Indietro">‹</button>' : ""}<h1>${esc(here.name)}</h1></header>
-      <p class="hint">Apri la cartella in cui tieni i tuoi fumetti in formato CBZ e scegli «Usa questa cartella».</p>` +
-      (t.length > 1 ? '<div class="acts"><button class="pri" id="use">Usa questa cartella</button></div>' : "") +
-      (folders.map((f, k) => `<div class="row" data-k="${k}"><span>📁 ${esc(f.name)}</span><small>›</small></div>`).join("") || '<p class="hint">Nessuna sottocartella.</p>');
-    $("#app").querySelectorAll("[data-k]").forEach(r => r.onclick = () => pick([...t, folders[r.dataset.k]]));
-    if ($("#up")) $("#up").onclick = () => { if (t.length > 1) return pick(t.slice(0, -1)); trail = null; render(); };
-    if ($("#use")) $("#use").onclick = () => {
-      trail = null; S.progress.root = {t:Date.now(), id:here.id, name:here.name}; changed();
-      S.library = null; scan().catch(failed);
-    };
-  }catch(e){ if (e instanceof LoginNeeded) S.library = null; failed(e); }
+function choose(){
+  const first = !S.library;
+  if (first) message("");
+  picker.open({
+    use(folder){
+      picker.close(); S.progress.root = {t:Date.now(), id:folder.id, name:folder.name}; changed();
+      S.library = S.cards = null; scan().catch(failed);
+    },
+    cancel: first ? null : picker.close,
+    failed(e){ if (e instanceof LoginNeeded){ if (first) picker.close(); failed(e); } },
+  });
 }
 async function scan(){
   const root = S.progress.root, first = !S.library;
-  if (first) message("Leggo la cartella…"); else toast("Cerco le novità…");
-  const entries = await drive.tree(root.id, n => { if (first && $(".msg p")) $(".msg p").textContent = `Leggo la cartella… ${n} elementi`; });
-  const library = buildLibrary(root, entries);
-  if (!library.length && first){ message(`In «${root.name}» non ci sono file CBZ.`, "Scegli un'altra cartella", () => pick([{id:"root", name:"Il mio Drive"}])); return; }
-  S.library = library; S.scanned = root.id;
-  await put("library", {root:root.id, series:library});
-  if (!reader.reading()) render();
+  if (first) message("Leggo la cartella…");
+  const [entries, data] = await Promise.all([drive.tree(root.id, n => { if (first && $(".msg p")) $(".msg p").textContent = `Leggo la cartella… ${n} elementi`; }), fetchCards()]);
+  const folders = buildLibrary(root, entries);
+  if (!folders.length && first) return message(`In «${root.name}» non ci sono file CBZ.`, "Scegli un'altra cartella", choose);
+  S.folders = folders; S.scanned = root.id; S.cards = data;
+  await put("library", {root:root.id, series:folders}); await put("cards", data);
+  assemble(); redraw();
 }
+
+/* --- Data of the desktop app, when the folder has them --- */
+async function fetchCards(){
+  let at = {id:S.progress.root.id};
+  for (const name of ["Schede", "_telefono"]) if (!(at = await drive.child(at.id, name))) return null;
+  const inside = await drive.entries(at.id), file = inside.find(f => f.name === "libreria.json"), images = inside.find(f => f.folder && f.name === "copertine");
+  if (!file) return null;
+  if (S.cards?.v === file.v) return S.cards;
+  const [json, covers] = await Promise.all([drive.bytes(file.id, 0, file.size), images ? drive.entries(images.id) : []]);
+  const snap = JSON.parse(new TextDecoder().decode(json));
+  if (snap.v !== 1) return null;
+  return {v:file.v, snap:file.mine ? snap : cards.anonymous(snap), covers:covers.map(({id, name, size, v}) => [name, {id, size, v}])};
+}
+/* Resolves to true when the desktop app has written something new. */
+async function loadCards(){
+  const data = await fetchCards();
+  if (data?.v === S.cards?.v) return false;
+  S.cards = data; await put("cards", data);
+  if (assemble()) await scan();  // volumes added on the PC after the last scan
+  return true;
+}
+/* Library out of folders and cards; returns the number of volumes in the cards that the scan did not see. */
+function assemble(){
+  if (!S.cards){ S.library = S.folders; progress.setBase({done:new Set(), series:{}}); return 0; }
+  const {series, base, missing} = cards.fromCards(S.cards.snap, S.folders, new Map(S.cards.covers));
+  S.library = series; progress.setBase(base);
+  return missing;
+}
+
+/* --- Pieces of the screens --- */
+const front = s => cover(s.cover || s.files[0], s.name);
+const manga = s => s.note ? s.note.tipo === "manga" : s.rtl;
+const left = (s, t) => t.next ? s.files.length-t.done : 0;
+const percent = (s, t) => s.files.length ? 100*(t.next ? t.done : s.files.length)/s.files.length : 0;
+const count = (s, t) => s.files.length ? `${t.next ? t.done : s.files.length} / ${s.files.length} file` : "";
+const bar = (s, t) => `<div class="prog"><i data-w="${percent(s, t)}"></i></div>`;
+function card(s){
+  const t = status(s), n = left(s, t);
+  return `<div class="card" data-series="${esc(s.id)}" role="button" tabindex="0">${front(s)}<div class="body"><div class="t">${esc(s.name)}</div>
+    <div class="s">${t.next ? `${t.page ? "Riprendi: " : "Prossimo: "}${esc(t.next.name)}` : esc(count(s, t))}</div>${bar(s, t)}<div class="s">${count(s, t)}${n ? ` · <b>${n} da leggere</b>` : ""}</div>
+    ${t.next ? `<div class="act"><button class="btn pri sm" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : t.done ? "Continua" : "Inizia"}</button></div>` : ""}</div></div>`;
+}
+const C = {
+  t:{h:"Titolo", f:s => `<b>${esc(s.name)}</b>`}, st:{h:"Stato", f:s => paths.pill(stateOf(s))},
+  pr:{h:"Avanzamento", f:(s, t) => `<div class="pcell">${bar(s, t)}<span class="muted">${count(s, t)}</span></div>`}, rd:{h:"Da leggere", r:1, f:(s, t) => left(s, t) || "—"},
+  mi:{h:"Mancanti", f:s => esc(s.note?.mancanti)}, gr:{h:"Gruppo", f:s => esc(s.group)}, or:{h:"#", r:1, f:s => esc(s.note?.ordine ?? "—")},
+  vo:{h:"Voto", f:s => "★".repeat(s.note?.voto || 0)}, go:{h:"", f:(s, t) => t.next ? `<button class="btn sm" data-read="${esc(s.id)}">Leggi</button>` : ""},
+};
+function table(rows, cols){
+  if (!rows.length) return '<div class="empty">Niente qui.</div>';
+  const cell = c => `c-${c} ${C[c].r ? "num" : ""}`;
+  return `<table><thead><tr>${cols.map(c => `<th class="${cell(c)} w-${c}">${C[c].h}</th>`).join("")}</tr></thead><tbody>${rows.map(s => { const t = status(s); return `<tr data-series="${esc(s.id)}">${cols.map(c => `<td class="${cell(c)}">${C[c].f(s, t)}</td>`).join("")}</tr>`; }).join("")}</tbody></table>`;
+}
+function grouped(rows, key, cols, by = (a, b) => order.compare(a, b), title = esc){
+  const g = new Map();
+  for (const s of rows) g.set(key(s), [...(g.get(key(s)) || []), s]);
+  return [...g].sort((a, b) => by(a[0], b[0])).map(([k, l]) => `<div class="grp">${title(k)} <span class="faint">${l.length}</span></div>${table(l, cols)}`).join("") || '<div class="empty">Niente qui.</div>';
+}
+const byName = (a, b) => order.compare(a.name, b.name), place = s => s.note?.ordine ?? 99;
 
 /* --- Screens --- */
-const cover = f => `<div class="cover" data-cover="${esc(f.id)}"></div>`;
-const tile = s => { const t = status(s); return `<div class="tile" data-series="${esc(s.id)}">${cover(s.files[0])}<div class="t">${esc(s.name)}</div><small>${t.done}/${s.files.length}${t.next ? "" : " ✓"}</small></div>`; };
+const TABS = [["home", "Home"], ["percorsi", "Percorsi"], ["manga", "Manga"], ["comics", "Comics"], ["serie", "Serie"], ["procurare", "Da procurare"], ["letti", "Letti"], ["tutto", "Tutto"]];
+function tabs(){
+  const with_ = S.cards ? ["percorsi", "manga", "comics", "procurare"] : ["serie"];
+  return TABS.filter(([k]) => ["home", "letti", "tutto", ...with_].includes(k) && (k !== "percorsi" || S.cards.snap.paths.length));
+}
 const VIEWS = {
-  home(){
-    const active = S.library.map(s => [s, status(s)]).filter(([, t]) => t.started && t.next).sort((a, b) => b[1].t-a[1].t), [first, ...rest] = active;
-    let h = '<header><h1>Comics Reader</h1></header>';
-    if (first){ const [s, t] = first; h += `<h2>Continua a leggere</h2><div class="big"><div class="side" data-series="${esc(s.id)}">${cover(t.next)}</div><div><b>${esc(s.name)}</b><small>${esc(t.next.name)}${t.page ? ` · pagina ${t.page+1}` : ""}</small><button class="pri" data-read="${esc(s.id)}">Continua</button></div></div>`; }
-    if (rest.length) h += `<h2>In lettura</h2><div class="grid">${rest.map(([s]) => tile(s)).join("")}</div>`;
-    return h + (first ? "" : '<div class="msg"><p>Niente in lettura: scegli qualcosa dalla Libreria.</p></div>');
+  home(list){
+    const all = S.library.map(s => [s, status(s), stateOf(s)]), shown = new Set(list), n = st => all.filter(([, , x]) => st.includes(x)).length;
+    const reading = all.filter(([s, t, st]) => shown.has(s) && t.next && (["in-lettura", "in-pari"].includes(st) || t.page)).sort((a, b) => b[1].t-a[1].t).map(([s]) => s);
+    const queue = all.filter(([s, t, st]) => shown.has(s) && t.next && st === "da-leggere" && !reading.includes(s)).map(([s]) => s).sort((a, b) => order.compare(a.group, b.group) || place(a)-place(b));
+    const numbers = [[n(["in-lettura", "in-pari"]), "in lettura / in pari"], [n(["da-leggere"]), "da leggere"], [all.reduce((x, [s, t, st]) => x+(["in-lettura", "in-pari", "da-leggere"].includes(st) ? left(s, t) : 0), 0), "file da leggere"],
+      ...(S.cards ? [[n(["da-procurare"]), "saghe da procurare"], [S.library.reduce((x, s) => x+(Number(s.note?.n_mancanti) || 0), 0), "capitoli mancanti"]] : []), [n(["letto"]), "letti"]];
+    const steps = pathList().flatMap(p => p.nexts.map(i => [p, p.passi[i]]));
+    return `<div class="stats">${numbers.map(([v, l]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("")}</div>
+      <h2>Continua a leggere</h2>${reading.length ? `<div class="grid">${reading.map(card).join("")}</div>` : '<div class="empty">Niente in corso. Scegli qualcosa dalla coda qui sotto.</div>'}
+      <h2>Prossimi in coda</h2>${queue.length ? `<div class="grid">${queue.map(card).join("")}</div>` : '<div class="empty">La coda è vuota.</div>'}` +
+      (steps.length ? `<h2>Prossimo passo nei percorsi</h2><table><thead><tr><th class="w-t">Percorso</th><th>Prossimo passo</th><th class="w-st">Stato</th><th class="w-go"></th></tr></thead><tbody>${steps.map(([p, s]) => { const h = find(s.note_id);
+        return `<tr ${h ? `data-series="${esc(h.id)}"` : ""}><td>${esc(p.nome)} <span class="faint">${p.done}/${p.tot}</span></td><td>${esc(s.titolo)}</td><td>${paths.pill(s.stato)}</td><td>${h?.files.length ? `<button class="btn sm pri" data-read="${esc(h.id)}">▶ Leggi</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : "");
   },
-  lib: () => `<header><input id="q" type="search" placeholder="Cerca" value="${esc(query)}"></header><div id="found">${found()}</div>`,
-  more: () => `<header><h1>Altro</h1></header><p class="hint">Account: ${esc(S.account.email)}<br>Cartella: ${esc(S.progress.root?.name)}<br>${S.library.length} serie, ${S.library.reduce((n, s) => n+s.files.length, 0)} volumi</p>
-    <div class="acts col"><button id="scan">Cerca nuovi volumi</button><button id="folder">Cambia cartella</button><button id="out">Esci e cancella i dati da questo browser</button></div>`,
+  percorsi: () => paths.view(pathList().filter(p => !query || `${p.nome} ${p.passi.map(s => s.titolo).join(" ")}`.toLowerCase().includes(query)), find),
+  manga: list => grouped(list.filter(s => s.note && manga(s)).sort(byName), stateOf, ["t", "pr", "rd", "mi", "vo", "go"], (a, b) => STATES.indexOf(a)-STATES.indexOf(b), paths.pill),
+  comics: list => `<p class="muted">Raggruppate per gruppo e ordinate per “#”. Per l'ordine tra saghe diverse guarda i Percorsi.</p>` + grouped(list.filter(s => !s.note || !manga(s)).sort((a, b) => place(a)-place(b) || byName(a, b)), s => s.group || "—", ["or", "t", "st", "pr", "vo", "go"]),
+  serie: list => grouped(list, s => s.group || "—", ["t", "st", "pr", "go"]),
+  procurare: list => table(list.filter(s => s.note && (s.note.stato === "da-procurare" || Number(s.note.n_mancanti) > 0)).sort((a, b) => (b.note.n_mancanti || 0)-(a.note.n_mancanti || 0)), ["t", "st", "mi"]),
+  letti: list => grouped(list.filter(s => stateOf(s) === "letto").sort((a, b) => (b.note?.voto || 0)-(a.note?.voto || 0) || byName(a, b)), s => manga(s) ? "Manga" : "Comics", ["t", "gr", "vo", "pr"]),
+  tutto: list => table([...list].sort(byName), ["t", "gr", "st", "pr", "go"]),
 };
-function found(){
-  const q = query.trim().toLowerCase(), out = new Map();
-  for (const s of S.library) if (!q || `${s.name} ${s.group}`.toLowerCase().includes(q)) out.set(s.group, [...(out.get(s.group) || []), s]);
-  return [...out].map(([g, l]) => `${g ? `<h2>${esc(g)}</h2>` : ""}<div class="grid">${l.map(tile).join("")}</div>`).join("") || '<p class="hint">Nessun risultato.</p>';
-}
-function drawSheet(){
-  const s = find(route.series), box = $("#sheet");
-  box.classList.toggle("on", !!s);
-  if (!s) return;
-  const t = status(s), top = box.scrollTop;
-  box.innerHTML = `<header><button data-back aria-label="Indietro">‹</button><h1></h1></header><div class="head">${cover(s.files[0])}<div><h3>${esc(s.name)}</h3><small>${t.done} di ${s.files.length} letti</small></div></div>
-    <div class="acts">${t.next ? `<button class="pri" data-read="${esc(s.id)}">${t.started ? "Continua" : "Inizia"}: ${esc(t.next.name)}</button>` : ""}</div>` +
-    s.files.map(f => `<div class="row ${progress.isDone(S.progress, f.id) ? "off" : ""}" data-file="${esc(f.id)}">${progress.isDone(S.progress, f.id) ? "✓" : f === t.next ? "▸" : ""}<span>${esc(f.name)}<small>${size(f.size)}${f === t.next && t.page ? ` · pagina ${t.page+1}` : ""}</small></span><button class="flat" data-more="${esc(f.id)}" aria-label="Altro">⋯</button></div>`).join("");
-  box.scrollTop = top;
-  watchCovers(box);
-}
 function render(){
-  if (!S.library || trail) return;
-  $("nav").hidden = false;
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === route.tab));
-  const y = scrollY;
-  $("#app").innerHTML = VIEWS[route.tab](); scrollTo(0, y);
-  watchCovers($("#app")); drawSheet();
+  if (!S.library) return;
+  const y = scrollY, app = $("#app"), shown = tabs();
+  if (!shown.some(([k]) => k === route.tab)) route.tab = "home";
+  $("#head").hidden = false;
+  $("#tabs").innerHTML = shown.map(([k, l]) => `<button data-tab="${k}" class="${k === route.tab ? "on" : ""}">${l}</button>`).join("");
+  const strip = $("#tabs"), on = $("#tabs .on");  // on a phone the tabs are wider than the screen
+  if (on.offsetLeft < strip.scrollLeft || on.offsetLeft+on.offsetWidth > strip.scrollLeft+strip.clientWidth) strip.scrollLeft = on.offsetLeft-strip.clientWidth/2;
+  app.innerHTML = VIEWS[route.tab](S.library.filter(s => !query || `${s.name} ${s.group}`.toLowerCase().includes(query)));
+  applyStyles(app); watch(app);
+  if (route.tab === "percorsi") paths.bind();
+  scrollTo(0, y);
+  drawDrawer();
 }
+/* Redraw after news from Drive, unless somebody is reading. */
+const redraw = () => { if (!reader.reading()) render(); };
 
-/* Covers are made from the volumes, so only the ones that come into view are asked for. */
-const files = () => new Map(S.library.flatMap(s => s.files.map(f => [f.id, f])));
-const eye = new IntersectionObserver(seen => {
-  for (const {target, isIntersecting} of seen) if (isIntersecting){
-    eye.unobserve(target);
-    const f = target.file;
-    books.cover(f).then(url => { const i = new Image(); i.alt = ""; i.src = url; target.replaceChildren(i); }, () => { target.textContent = f.name; });
-  }
-}, {rootMargin:"200px"});
-function watchCovers(box){
-  const all = files();
-  box.querySelectorAll("[data-cover]").forEach(c => { c.file = all.get(c.dataset.cover); if (c.file) eye.observe(c); });
+function drawDrawer(){
+  const s = find(route.series), box = $("#drawer");
+  box.classList.toggle("on", !!s); $("#scrim").classList.toggle("on", !!s); lock();
+  if (!s) return;
+  const t = status(s), n = s.note, top = box.scrollTop, all = pathList(), mine = all.filter(p => p.passi.some(x => x.note_id === s.id));
+  const after = mine.flatMap(p => { const me = p.passi.find(x => x.note_id === s.id), k = p.passi.indexOf(me); return (p.corsie.length ? p.passi.filter(x => x.dopo.includes(me.id)) : p.passi.slice(k+1, k+2)).map(x => [p, x]); });
+  box.innerHTML = `<div class="dhero"><div class="bd">${front(s)}</div><button class="btn sm ghost" id="dClose" title="Chiudi (Esc)">✕</button>${front(s)}<div class="dmeta">
+      <div class="faint">${esc([...new Set([n && (n.editore || (manga(s) ? "Manga" : n.tipo)), s.group].filter(Boolean))].join(" · "))}</div><h3>${esc(s.name)}</h3><div>${paths.pill(stateOf(s))}</div>${bar(s, t)}<small>${count(s, t)}${n?.voto ? ` · ${"★".repeat(n.voto)}` : ""}</small></div></div>
+    <div class="db"><div class="acts">${t.next ? `<button class="btn pri" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : "Leggi"}: ${esc(t.next.name)}</button>` : ""}${t.started && s.files.length ? '<button class="btn ghost" id="dReset">↺ Ricomincia da capo</button>' : ""}</div>
+    ${n?.mancanti ? `<div class="callout">Mancano: <b>${esc(n.mancanti)}</b></div>` : ""}${s.other ? `<div class="callout">Altri ${s.other} file sono in formati che qui non si aprono (PDF, CBR, pagine web).</div>` : ""}
+    ${after.length ? `<div class="callout">Dopo questa, nei percorsi:${after.map(([p, x]) => `<div>→ <b>${esc(x.titolo)}</b> <span class="faint">(${esc(p.nome)})</span> ${paths.pill(x.stato)}</div>`).join("")}</div>` : ""}
+    ${s.files.length ? `<h2>File (${t.next ? t.done : s.files.length}/${s.files.length} letti)</h2><div class="files">${s.files.map(f => { const done = !t.next || progress.isDone(S.progress, f.id);
+      return `<div data-file="${esc(f.id)}" title="${esc(f.name)}"><span class="${done ? "ok" : f === t.next ? "nx" : "faint"}">${done ? "✓" : f === t.next ? "▶" : "·"}</span><span class="nm">${esc(f.name)}${f === t.next && t.page ? ` <span class="faint">pagina ${t.page+1}</span>` : ""}</span><span class="fa"><button data-mark="1">letto fin qui</button><button data-mark="0">non letto da qui</button></span><button class="more" data-more aria-label="Altro">⋯</button></div>`; }).join("")}</div>` : ""}
+    ${mine.length ? `<h2>Percorsi</h2>${mine.map(p => `<div class="muted">• ${esc(p.nome)}</div>`).join("")}` : ""}</div>`;
+  applyStyles(box); watch(box); box.scrollTop = top;
 }
 
 /* --- Navigation --- */
@@ -162,58 +232,93 @@ function follow(r){
     const s = find(r.series), f = s?.files.find(x => x.id === r.file);
     if (!f) return;
     const t = status(s);
-    return reader.show(f, {page:t.next === f ? t.page : 0, rtl:S.progress.series[s.id]?.rtl ?? s.rtl});
+    lock();
+    return reader.show(f, {owner:s.id, page:t.next === f ? t.page : 0, rtl:S.progress.series[s.id]?.rtl ?? s.rtl});
   }
   if (reader.reading()){ reader.hide(); sync().catch(failed); }
-  render();
+  // opening and closing a series leaves the page behind it alone, unless something was read
+  if (r.tab === was.tab && !was.file) drawDrawer(); else render();
   if (r.tab !== was.tab) scrollTo(0, 0);
-  if (r.series !== was.series) $("#sheet").scrollTop = 0;
+  if (r.series !== was.series) $("#drawer").scrollTop = 0;
 }
-addEventListener("popstate", e => { if (S.library && !trail) follow(e.state || {tab:"home"}); });
+addEventListener("popstate", e => { if (S.library) follow(e.state || {tab:"home"}); });
 const read = s => { const {next} = status(s); if (next) go({...route, series:s.id, file:next.id}); };
+const openFile = f => go({...route, file:f.id}, true);
 
 reader.setup({
   close: () => history.back(),
+  subtitle: id => find(id).name,
+  neighbour(d){ const l = find(route.series)?.files || []; return l[l.findIndex(f => f.id === route.file)+d]; },
+  open: openFile,
   // the route may already be another one when the reader hands over the last page
-  page(f, p, n){ progress.reach(S.progress, seriesOf(f), f.id, p, n); changed(); },
-  finished(f){
-    const s = seriesOf(f);
+  page(id, f, p, n){ progress.reach(S.progress, find(id), f.id, p, n); changed(); },
+  finished(id, f){
+    const s = find(id);
     progress.finish(S.progress, s, f.id); changed();
     const {next} = status(s);
-    return next ? [[`Prossimo: ${next.name}`, () => go({...route, file:next.id}, true)]] : [];
+    return next ? [[`Prossimo: ${next.name}`, () => openFile(next)]] : [];
   },
-  direction(rtl){ const s = find(route.series); S.progress.series[s.id] = {file:route.file, page:0, ...S.progress.series[s.id], t:Date.now(), rtl}; changed(); },
+  direction(id, f, rtl){ S.progress.series[id] = {file:f.id, page:0, ...S.progress.series[id], t:Date.now(), rtl}; changed(); },
   failed: e => e instanceof LoginNeeded ? ["L'accesso a Google è scaduto: dura un'ora.", "Rinnova l'accesso", signIn] : [e.message],
 });
 
-$("nav").onclick = e => { const b = e.target.closest("[data-tab]"); if (b && b.dataset.tab !== route.tab) go({tab:b.dataset.tab}, true); };
+/* --- Clicks and keys --- */
+function drawTheme(){ const t = localStorage.getItem("theme"); $("#theme").textContent = {light:"☀", dark:"☾"}[t] || "◐"; $("#theme").title = `Tema: ${{light:"chiaro", dark:"scuro"}[t] || "automatico"}`; }
+$("#theme").onclick = () => {
+  const next = {light:"dark", dark:""}[localStorage.getItem("theme")] ?? "light";
+  if (next){ localStorage.setItem("theme", next); document.documentElement.dataset.theme = next; } else { localStorage.removeItem("theme"); delete document.documentElement.dataset.theme; }
+  drawTheme();
+};
+$("#tabs").onclick = e => { const k = e.target.closest("[data-tab]")?.dataset.tab; if (k && k !== route.tab){ localStorage.setItem("tab", k); go({tab:k}, true); } };
+$("#q").oninput = e => { query = e.target.value.trim().toLowerCase(); render(); };
 $("#renew button").onclick = signIn;
-$("#app").addEventListener("input", e => { if (e.target.id === "q"){ query = e.target.value; $("#found").innerHTML = found(); watchCovers($("#found")); } });
-$("#app").addEventListener("click", async e => {
-  const t = e.target.closest("[data-read],[data-series],#scan,#folder,#out");
-  if (!t || !S.library || trail) return;
+$("#scan").onclick = e => {
+  const b = e.currentTarget;
+  b.disabled = true; toast("Cerco nuovi volumi…");
+  scan().then(() => toast("Libreria aggiornata"), failed).finally(() => { b.disabled = false; });
+};
+$("#account").onclick = async () => {
+  const volumes = S.library.reduce((n, s) => n+s.files.length, 0);
+  const a = await ask(`${S.account.email}\nCartella: ${S.progress.root?.name}\n${S.library.length} serie, ${volumes} volumi`, [["Cambia cartella", "folder"], ["Privacy", "privacy.html"], ["Termini", "terms.html"], ["Esci e cancella i dati da questo browser", "out"]]);
+  if (a === "folder") return choose();
+  if (a?.endsWith(".html")) return location.assign(a);
+  if (a !== "out") return;
+  await sync().catch(() => {});  // the progress already saved stays in the Google account
+  await forget(); location.reload();
+};
+$("#scrim").onclick = () => history.back();
+$("#app").addEventListener("click", e => {
+  const t = e.target.closest("[data-read],[data-mapmode],[data-series]");
+  if (!t || !S.library) return;
+  if (t.dataset.mapmode){ paths.setMode(t.dataset.mapmode); return render(); }
   if (t.dataset.read) return read(find(t.dataset.read));
-  if (t.dataset.series) return go({...route, series:t.dataset.series});
-  if (t.id === "scan") return scan().then(() => toast("Libreria aggiornata"), failed);
-  if (t.id === "folder") return pick([{id:"root", name:"Il mio Drive"}]);
-  if (await ask("Esco e cancello i dati da questo browser? I progressi già salvati restano nel tuo account Google.", [["Esci", 1, true], ["Annulla", null]])){
-    await sync().catch(() => {});
-    await forget(); location.reload();
-  }
+  go({...route, series:t.dataset.series});
 });
-$("#sheet").addEventListener("click", async e => {
-  const t = e.target.closest("[data-back],[data-read],[data-more],[data-file]"), s = find(route.series);
-  if (!t) return;
-  if ("back" in t.dataset) return history.back();
+$("#drawer").addEventListener("click", async e => {
+  const t = e.target.closest("#dClose,#dReset,[data-read],[data-mark],[data-more],[data-file]"), s = find(route.series);
+  if (!t || !s) return;
+  if (t.id === "dClose") return history.back();
   if (t.dataset.read) return read(s);
-  if (t.dataset.file) return go({...route, file:t.dataset.file});
-  const f = s.files.find(x => x.id === t.dataset.more);
-  const a = await ask(f.name, [["Segna letto fino a qui", "read"], ["Da leggere, da qui in poi", "unread"]]);
-  if (a){ progress.mark(S.progress, s, f.id, a === "read"); changed(); render(); }
+  const f = s.files.find(x => x.id === t.closest("[data-file]")?.dataset.file) || s.files[0];
+  let value = t.dataset.mark;
+  if (t.id === "dReset") value = await ask(`Segno come non letti tutti i file di «${s.name}»?`, [["Ricomincia da capo", "0", true], ["Annulla", null]]);
+  else if ("more" in t.dataset) value = await ask(f.name, [["Letto fin qui", "1"], ["Non letto da qui", "0"]]);
+  else if (!value) return go({...route, file:f.id});
+  if (value){ progress.mark(S.progress, s, f.id, value === "1"); changed(); render(); }
+});
+addEventListener("keydown", e => {
+  if (reader.reading()) return;
+  if (e.key === "Enter" && e.target.matches("[role=button]")) return e.target.click();
+  if (e.key === "/" && e.target.tagName !== "INPUT" && S.library){ e.preventDefault(); return $("#q").focus(); }
+  if (e.key !== "Escape") return;
+  if ($("#ask").classList.contains("on")) $("#ask").click();
+  else if (picker.isOpen()) $("#picker [data-cancel]")?.click();
+  else if (route.series) history.back();
 });
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) return look();
   reader.flush();
   if (S.account && S.library) sync().catch(() => {});
 });
+drawTheme();
 start();

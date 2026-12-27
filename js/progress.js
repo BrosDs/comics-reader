@@ -28,15 +28,23 @@ export function same(a, b){
   return flat(a) === flat(b);
 }
 
-export const isDone = (p, file) => !!p.done[file]?.read;
+// what was read in the desktop app: {done:Set of file ids, series:{<id>:{t, file (null = all read), page, started}}}
+let base = {done:new Set(), series:{}};
+/** Set the progress that counts where this account has none of its own. */
+export const setBase = b => { base = b; };
 
-/** State of a series: {done, next, page, started, t}; `next` is null when everything is read. */
+export const isDone = (p, file) => p.done[file]?.read ?? base.done.has(file);
+
+/** State of a series: {done, next, page, started, touched, t}; `next` is null when everything is read, `touched`
+    tells that something was read or marked here and not only in the desktop app. */
 export function status(p, s){
-  const here = p.series[s.id], done = s.files.filter(f => isDone(p, f.id)).length;
+  const own = p.series[s.id], pc = base.series[s.id], here = newer(own, pc), done = s.files.filter(f => isDone(p, f.id)).length;
   const current = here && s.files.find(f => f.id === here.file);
   const last = s.files.findLastIndex(f => isDone(p, f.id));
   const next = current && !isDone(p, current.id) ? current : s.files.slice(last+1).find(f => !isDone(p, f.id)) || null;
-  return {done, next, page:next && next === current ? here.page : 0, started:!!here || done > 0, t:here?.t || 0};
+  const touched = !!own || s.files.some(f => p.done[f.id]), started = !!own || !!pc?.started || done > 0, t = here?.t || 0;
+  if (here && here === pc && pc.file === null) return {done, next:null, page:0, started, touched, t};
+  return {done, next, page:next && next === current ? here.page || 0 : 0, started, touched, t};
 }
 
 /** Page reached. */
