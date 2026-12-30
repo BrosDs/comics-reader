@@ -15,7 +15,11 @@ one page at a time, so a volume of some GB opens like a small one. Reading progr
 the private folder that Google Drive reserves to the app in each account, hence they follow the account from one
 device to another. Lists and covers are kept in the browser, until "Esci" removes them.
 
-Prototype: CBZ only, no reading offline. A Google sign-in lasts an hour, then one tap renews it.
+Volumes can be downloaded to read them without network, and `sw.js` keeps the site itself, so it opens offline too.
+Downloads run only while the site is open. The home page lists the files that arrived in the last two weeks, and a page
+of statistics counts pages, volumes and time of reading; with the desktop app the numbers are the same it shows.
+
+Prototype: CBZ only. A Google sign-in lasts an hour, then one tap renews it.
 
 ## Install
 
@@ -31,11 +35,15 @@ While the Google project is in testing mode, only the accounts listed as test us
 Sign in, open the comics folder and tap "Usa questa cartella". In the reader: tap the sides or swipe to turn, tap the
 centre for the bars, double tap or pinch to zoom. The page button switches between single page, two pages and
 continuous scrolling; the bars show the thumbnails of the pages. The bookmark button marks the page in view, with an
-optional text; vote and state are set in the panel of a series.
+optional text; vote and state are set in the panel of a series, which also downloads the next volumes. "Scaricati" lists
+and removes them. On an iPhone download from the site added to the home screen: Safari may delete the data of the sites
+not opened for a week.
 
 ## Development
 
 - `npm test` runs the unit tests; `CBZ=/a.cbz:/b.cbz npm test` also compares real volumes with Python's `zipfile`.
 - `python3 tools/fake_google.py <folder>` serves the site with a fake Google, no account needed.
 - `tools/webkit_flow.py` drives the whole site in WebKit, the engine of Safari, without opening windows.
-  `tools/webkit_scroll.py` does the same for continuous scrolling and thumbnails.
+  `tools/webkit_scroll.py` does the same for continuous scrolling and thumbnails,
+  `tools/webkit_offline.py` for downloads, reading without network and statistics.
+- A new file of the site must be listed in `sw.js`; a unit test checks it.

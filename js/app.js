@@ -4,12 +4,14 @@ import * as cards from "./cards.js";
 import {cover, watch} from "./covers.js";
 import * as drive from "./drive.js";
 import {buildLibrary} from "./library.js";
+import * as offline from "./offline.js";
 import * as paths from "./paths.js";
 import * as picker from "./picker.js";
 import * as progress from "./progress.js";
 import * as reader from "./reader.js";
-import {S, boxes, changed, forget, open, put, setProfile, sync, useAccount} from "./store.js";
-import {$, applyStyles, ask, esc, toast} from "./ui.js";
+import * as statistics from "./statistics.js";
+import {S, boxes, changed, device, forget, open, put, setProfile, sync, useAccount} from "./store.js";
+import {$, applyStyles, ask, esc, size, toast} from "./ui.js";
 
 const OWNER = "principale";  // id of the owner among the profiles of the desktop app
 const FRESH = 60e3;  // ms between two looks at Drive
@@ -44,7 +46,7 @@ function welcome(error){
 /* A token lasts an hour: what is already on the screen stays usable, and a box offers to renew it. */
 function failed(e){
   if (e instanceof LoginNeeded) return S.library ? $("#renew").classList.add("on") : welcome();
-  if (S.library) toast(e.message); else message(e.message, "Riprova", start);
+  if (S.library) toast(e.message); else if (!navigator.onLine) message("Senza rete. Riprova quando torna la connessione.", "Riprova", start); else message(e.message, "Riprova", start);
 }
 
 async function start(){
@@ -60,8 +62,9 @@ async function start(){
       await useAccount(a);
       if (other) answer.back = null;
     }
+    await offline.load();
     history.replaceState(route = {tab:answer?.back?.tab || localStorage.getItem("tab") || "home"}, "");
-    if (S.folders){ assemble(); render(); restore(answer?.back); }
+    if (S.folders){ assemble(); render(); restore(answer?.back); offline.resume(); }
     lastLook = Date.now();
     const news = await sync(), root = S.progress.root;
     if (!root) return choose();
@@ -178,11 +181,44 @@ function grouped(rows, key, cols, by = (a, b) => order.compare(a, b), title = es
 }
 const byName = (a, b) => order.compare(a.name, b.name), place = s => s.note?.ordine ?? 99;
 
+/* What is new in a series; without the desktop app the dates are those of Drive. */
+function newsOf(s){
+  const t = status(s), when = new Map((s.note?.marked || []).map(i => [i.key, i.nuovo]));
+  return globalThis.Logic.news({stato:stateOf(s), usciti:s.note?.usciti, marked:s.files.map(f => ({done:!t.next || progress.isDone(S.progress, f.id), nuovo:s.note ? when.get(s.keys[f.id]) : Date.parse(f.v)/1000}))});
+}
+function news(list){
+  const going = s => ["in-lettura", "in-pari"].includes(stateOf(s));  // what is being read comes first
+  const all = list.map(s => [s, newsOf(s)]).filter(([, w]) => w).sort((a, b) => going(b[0])-going(a[0]) || b[1].t-a[1].t || byName(a[0], b[0]));
+  if (!all.length) return "";
+  return `<h2>Novità</h2><table class="news"><thead><tr><th class="w-t">Serie</th><th>Cosa c'è di nuovo</th><th class="w-or2">Quando</th><th class="w-go"></th></tr></thead><tbody>${all.slice(0, NEWS_SHOWN).map(([s, w]) => `<tr data-series="${esc(s.id)}"><td><b>${esc(s.name)}</b></td>
+    <td>${[w.n ? `${w.n} ${w.n === 1 ? "file nuovo" : "file nuovi"} da leggere` : "", w.usciti ? `<span class="muted">cap. ${esc(w.usciti)} ${w.usciti.includes("–") ? "usciti" : "uscito"}, da procurare</span>` : ""].filter(Boolean).join(" · ")}</td>
+    <td class="faint">${w.t ? new Date(w.t*1000).toLocaleDateString("it-IT", {day:"numeric", month:"short"}) : ""}</td><td>${w.n ? `<button class="btn sm pri" data-read="${esc(s.id)}">▶ Leggi</button>` : ""}</td></tr>`).join("")}</tbody></table>${all.length > NEWS_SHOWN ? `<p class="faint">e altre ${all.length-NEWS_SHOWN} serie</p>` : ""}`;
+}
+
+/* --- Volumes kept in this browser --- */
+const places = () => new Map(S.library.flatMap(s => s.files.map(f => [f.id, [s, f]])));
+/* Volumes kept here and already read. */
+function readHere(){
+  const at = places();
+  return Object.keys(offline.list()).filter(id => { const [s] = at.get(id) || []; return s && offline.saved(id) && (!status(s).next || progress.isDone(S.progress, id)) && status(s).next?.id !== id; });
+}
+const progressOf = (id, o) => o.error || (offline.saved(id) ? size(o.size) : offline.current() === id ? `${Math.floor(100*o.got/o.size)}% di ${size(o.size)}` : `in attesa · ${size(o.size)}`);
+function downloads(){
+  const l = Object.entries(offline.list()), at = places(), read = readHere(), stuck = l.some(([id]) => !offline.saved(id)) && !offline.current(), standalone = navigator.standalone || matchMedia("(display-mode:standalone)").matches;
+  const tip = /iPhone|iPad/.test(navigator.userAgent) && !standalone ? '<div class="callout">Su iPhone aggiungi prima il sito alla schermata Home (Condividi › Aggiungi alla schermata Home) e scarica da lì: Safari può cancellare i dati dei siti che non apri da una settimana.</div>' : "";
+  if (!l.length) return `${tip}<div class="empty">Niente di scaricato. Apri una serie e tocca «⤓ Prossimi ${AHEAD}»: quei volumi si leggono anche senza rete.</div>`;
+  return `${tip}<p class="muted">${size(l.reduce((x, [, o]) => x+o.got, 0))} in questo browser. I download vanno avanti finché il sito resta aperto.</p>
+    <div class="acts">${stuck ? '<button class="btn pri" data-resume>Riprendi</button>' : ""}${read.length ? `<button class="btn" data-clean>Togli i ${read.length} già letti</button>` : ""}</div>
+    <div class="files">${l.map(([id, o]) => { const [s, f] = at.get(id) || []; return `<div ${f ? `data-open="${esc(id)}"` : ""} title="${esc(o.name)}"><span class="${offline.saved(id) ? "ok" : "faint"}">⤓</span><span class="nm">${esc(o.name)}<small class="faint">${esc(s?.name || "non più in libreria")}</small></span><span class="faint">${esc(progressOf(id, o))}</span><button class="more keep" data-drop="${esc(id)}" aria-label="Rimuovi">✕</button></div>`; }).join("")}</div>`;
+}
+
 /* --- Screens --- */
-const TABS = [["home", "Home"], ["percorsi", "Percorsi"], ["manga", "Manga"], ["comics", "Comics"], ["serie", "Serie"], ["procurare", "Da procurare"], ["letti", "Letti"], ["tutto", "Tutto"]];
+const TABS = [["home", "Home"], ["percorsi", "Percorsi"], ["manga", "Manga"], ["comics", "Comics"], ["serie", "Serie"], ["procurare", "Da procurare"], ["letti", "Letti"], ["tutto", "Tutto"], ["scaricati", "Scaricati"], ["statistiche", "Statistiche"]];
+const NEWS_SHOWN = 8;  // series; the others are counted
+const AHEAD = 3;  // volumes downloaded with one tap
 function tabs(){
   const with_ = S.cards ? ["percorsi", "manga", "comics", "procurare"] : ["serie"];
-  return TABS.filter(([k]) => ["home", "letti", "tutto", ...with_].includes(k) && (k !== "percorsi" || S.cards.snap.paths.length));
+  return TABS.filter(([k]) => ["home", "letti", "tutto", "scaricati", "statistiche", ...with_].includes(k) && (k !== "percorsi" || S.cards.snap.paths.length));
 }
 const VIEWS = {
   home(list){
@@ -195,7 +231,7 @@ const VIEWS = {
     const offer = unlinked() && !localStorage.getItem("alone") ? '<div class="callout offer"><span>Quello che leggi qui non arriva ancora a Splash sul PC. Google ti chiederà il permesso di salvare un file nel tuo Drive.</span><button class="btn sm pri" data-link="1">Collega</button><button class="btn sm" data-link="">Non ora</button></div>' : "";
     return `${offer}<div class="stats">${numbers.map(([v, l]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("")}</div>
       <h2>Continua a leggere</h2>${reading.length ? `<div class="grid">${reading.map(card).join("")}</div>` : '<div class="empty">Niente in corso. Scegli qualcosa dalla coda qui sotto.</div>'}
-      <h2>Prossimi in coda</h2>${queue.length ? `<div class="grid">${queue.map(card).join("")}</div>` : '<div class="empty">La coda è vuota.</div>'}` +
+      ${news(list)}<h2>Prossimi in coda</h2>${queue.length ? `<div class="grid">${queue.map(card).join("")}</div>` : '<div class="empty">La coda è vuota.</div>'}` +
       (steps.length ? `<h2>Prossimo passo nei percorsi</h2><table><thead><tr><th class="w-t">Percorso</th><th>Prossimo passo</th><th class="w-st">Stato</th><th class="w-go"></th></tr></thead><tbody>${steps.map(([p, s]) => { const h = find(s.note_id);
         return `<tr ${h ? `data-series="${esc(h.id)}"` : ""}><td>${esc(p.nome)} <span class="faint">${p.done}/${p.tot}</span></td><td>${esc(s.titolo)}</td><td>${paths.pill(s.stato)}</td><td>${h?.files.length ? `<button class="btn sm pri" data-read="${esc(h.id)}">▶ Leggi</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : "");
   },
@@ -206,6 +242,8 @@ const VIEWS = {
   procurare: list => table(list.filter(s => s.note && (s.note.stato === "da-procurare" || Number(s.note.n_mancanti) > 0)).sort((a, b) => (b.note.n_mancanti || 0)-(a.note.n_mancanti || 0)), ["t", "st", "mi"]),
   letti: list => grouped(list.filter(s => stateOf(s) === "letto").sort((a, b) => voteOf(b)-voteOf(a) || byName(a, b)), s => manga(s) ? "Manga" : "Comics", ["t", "gr", "vo", "pr"]),
   tutto: list => table([...list].sort(byName), ["t", "gr", "st", "pr", "go"]),
+  scaricati: downloads,
+  statistiche: () => statistics.view(find, stateOf),
 };
 function render(){
   if (!S.library) return;
@@ -218,6 +256,7 @@ function render(){
   app.innerHTML = VIEWS[route.tab](S.library.filter(s => !query || `${s.name} ${s.group}`.toLowerCase().includes(query)));
   applyStyles(app); watch(app);
   if (route.tab === "percorsi") paths.bind();
+  if (route.tab === "statistiche") statistics.draw();
   scrollTo(0, y);
   drawDrawer();
 }
@@ -232,15 +271,16 @@ function drawDrawer(){
   if (!s) return;
   const t = status(s), n = s.note, top = box.scrollTop, state = stateOf(s), vote = voteOf(s), marks = progress.bookmarks(S.progress, s), all = pathList(), mine = all.filter(p => p.passi.some(x => x.note_id === s.id));
   const after = mine.flatMap(p => { const me = p.passi.find(x => x.note_id === s.id), k = p.passi.indexOf(me); return (p.corsie.length ? p.passi.filter(x => x.dopo.includes(me.id)) : p.passi.slice(k+1, k+2)).map(x => [p, x]); });
+  const ahead = t.next ? s.files.slice(s.files.indexOf(t.next)).filter(f => !progress.isDone(S.progress, f.id) && !offline.list()[f.id]).slice(0, AHEAD) : [];
   box.innerHTML = `<div class="dhero"><div class="bd">${front(s)}</div><button class="btn sm ghost" id="dClose" title="Chiudi (Esc)">✕</button>${front(s)}<div class="dmeta">
       <div class="faint">${esc([...new Set([n && (n.editore || (manga(s) ? "Manga" : n.tipo)), s.group].filter(Boolean))].join(" · "))}</div><h3>${esc(s.name)}</h3><div>${paths.pill(state)}</div>${bar(s, t)}<small>${count(s, t)}${vote ? ` · ${"★".repeat(vote)}` : ""}</small></div></div>
-    <div class="db"><div class="acts">${t.next ? `<button class="btn pri" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : "Leggi"}: ${esc(t.next.name)}</button>` : ""}${t.started && s.files.length ? '<button class="btn ghost" id="dReset">↺ Ricomincia da capo</button>' : ""}</div>
+    <div class="db"><div class="acts">${t.next ? `<button class="btn pri" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : "Leggi"}: ${esc(t.next.name)}</button>` : ""}${ahead.length ? `<button class="btn" id="dAhead" title="Per leggerli senza rete">⤓ ${ahead.length === 1 ? "Scarica il prossimo" : `Prossimi ${ahead.length}`} (${size(ahead.reduce((x, f) => x+f.size, 0))})</button>` : ""}${t.started && s.files.length ? '<button class="btn ghost" id="dReset">↺ Ricomincia da capo</button>' : ""}</div>
     <div class="form"><label for="dState">Stato</label><select class="in" id="dState">${choices(s, state).map(k => `<option value="${k}" ${k === state ? "selected" : ""}>${paths.NAMES[k]}</option>`).join("")}</select>
       <label>Voto</label><div class="stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${vote >= i ? "on" : ""}" aria-label="${i} su 5">★</button>`).join("")}</div></div>
     ${n?.mancanti ? `<div class="callout">Mancano: <b>${esc(n.mancanti)}</b></div>` : ""}${s.other ? `<div class="callout">Altri ${s.other} file sono in formati che qui non si aprono (PDF, CBR, pagine web).</div>` : ""}
     ${after.length ? `<div class="callout">Dopo questa, nei percorsi:${after.map(([p, x]) => `<div>→ <b>${esc(x.titolo)}</b> <span class="faint">(${esc(p.nome)})</span> ${paths.pill(x.stato)}</div>`).join("")}</div>` : ""}
-    ${s.files.length ? `<h2>File (${t.next ? t.done : s.files.length}/${s.files.length} letti)</h2><div class="files">${s.files.map(f => { const done = !t.next || progress.isDone(S.progress, f.id);
-      return `<div data-file="${esc(f.id)}" title="${esc(f.name)}"><span class="${done ? "ok" : f === t.next ? "nx" : "faint"}">${done ? "✓" : f === t.next ? "▶" : "·"}</span><span class="nm">${esc(f.name)}${f === t.next && t.page ? ` <span class="faint">pagina ${t.page+1}</span>` : ""}</span><span class="fa"><button data-mark="1">letto fin qui</button><button data-mark="0">non letto da qui</button></span><button class="more" data-more aria-label="Altro">⋯</button></div>`; }).join("")}</div>` : ""}
+    ${s.files.length ? `<h2>File (${t.next ? t.done : s.files.length}/${s.files.length} letti)</h2><div class="files">${s.files.map(f => { const done = !t.next || progress.isDone(S.progress, f.id), o = offline.list()[f.id];
+      return `<div data-file="${esc(f.id)}" title="${esc(f.name)}"><span class="${done ? "ok" : f === t.next ? "nx" : "faint"}">${done ? "✓" : f === t.next ? "▶" : "·"}</span><span class="nm">${esc(f.name)}${f === t.next && t.page ? ` <span class="faint">pagina ${t.page+1}</span>` : ""}</span>${o ? `<span class="faint" title="Scaricato in questo browser">⤓${offline.saved(f.id) ? "" : ` ${Math.floor(100*o.got/o.size)}%`}</span>` : ""}<span class="fa"><button data-keep>${o ? "rimuovi" : "scarica"}</button><button data-mark="1">letto fin qui</button><button data-mark="0">non letto da qui</button></span><button class="more" data-more aria-label="Altro">⋯</button></div>`; }).join("")}</div>` : ""}
     ${marks.length ? `<h2>Segnalibri</h2><div class="files">${marks.map((b, i) => `<div data-bookmark="${i}"><span class="bm">🔖</span><span class="nm">${esc(s.files.find(f => f.id === b.file).name)} · p. ${b.page+1}${b.text ? ` <span class="faint">— ${esc(b.text)}</span>` : ""}</span><button class="more keep" data-unmark="${i}" aria-label="Rimuovi segnalibro">✕</button></div>`).join("")}</div>` : ""}
     ${mine.length ? `<h2>Percorsi</h2>${mine.map(p => `<div class="muted">• ${esc(p.nome)}</div>`).join("")}` : ""}</div>`;
   applyStyles(box); watch(box); box.scrollTop = top;
@@ -274,10 +314,15 @@ reader.setup({
   neighbour(d){ const l = find(route.series)?.files || []; return l[l.findIndex(f => f.id === route.file)+d]; },
   open: openFile,
   // the route may already be another one when the reader hands over the last page
-  page(id, f, p, n){ progress.reach(S.progress, find(id), f.id, p, n); changed(); },
-  finished(id, f){
+  page(id, f, p, n, sec){
     const s = find(id);
-    progress.finish(S.progress, s, f.id); changed();
+    if (!S.cards?.mine) progress.count(S.progress, device(), s, f.id, {upto:p+1, sec});
+    progress.reach(S.progress, s, f.id, p, n, Date.now(), sec); changed();
+  },
+  finished(id, f, n, sec){
+    const s = find(id);
+    if (!S.cards?.mine) progress.count(S.progress, device(), s, f.id, {upto:n, files:1, sec});
+    progress.finish(S.progress, s, f.id, Date.now(), sec); changed();
     const {next} = status(s);
     return next ? [[`Prossimo: ${next.name}`, () => openFile(next)]] : [];
   },
@@ -286,6 +331,15 @@ reader.setup({
   mark(id, f, page, text){ progress.bookmark(S.progress, find(id), f.id, page, text === null ? null : globalThis.Logic.tidy(text)); changed(); toast(text === null ? "Segnalibro rimosso" : `Segnalibro a pagina ${page+1}`); },
   failed: e => e instanceof LoginNeeded ? ["L'accesso a Google è scaduto: dura un'ora.", "Rinnova l'accesso", signIn] : [e.message],
 });
+
+let drawT;
+offline.setup({
+  // a piece every few seconds; the page is not redrawn under a finger more often than that
+  changed(){ clearTimeout(drawT); drawT = setTimeout(() => { if (S.library && !reader.reading() && (route.tab === "scaricati" || route.series)) route.series ? drawDrawer() : render(); }, 300); },
+  failed: e => failed(e),
+});
+const download = files => { toast(files.length === 1 ? "Scarico il volume" : `Scarico ${files.length} volumi`); offline.add(files)?.catch(failed); };
+async function drop(ids){ for (const id of ids) await offline.remove(id); render(); }
 
 /* --- Clicks and keys --- */
 function drawTheme(){ const t = localStorage.getItem("theme"); $("#theme").textContent = {light:"☀", dark:"☾"}[t] || "◐"; $("#theme").title = `Tema: ${{light:"chiaro", dark:"scuro"}[t] || "automatico"}`; }
@@ -312,12 +366,16 @@ $("#account").onclick = async () => {
   if (a?.endsWith(".html")) return location.assign(a);
   if (a !== "out") return;
   await sync().catch(() => {});  // the progress already saved stays in the Google account
-  await forget(); location.reload();
+  offline.halt(); await forget(); location.reload();
 };
 $("#scrim").onclick = () => history.back();
 $("#app").addEventListener("click", e => {
-  const t = e.target.closest("[data-link],[data-read],[data-mapmode],[data-series]");
+  const t = e.target.closest("[data-link],[data-read],[data-mapmode],[data-resume],[data-clean],[data-drop],[data-open],[data-series]");
   if (!t || !S.library) return;
+  if ("resume" in t.dataset) return offline.resume();
+  if ("clean" in t.dataset) return drop(readHere());
+  if (t.dataset.drop) return drop([t.dataset.drop]);
+  if (t.dataset.open) return go({...route, series:places().get(t.dataset.open)[0].id, file:t.dataset.open});
   if (t.dataset.link) return connect();
   if (t.dataset.link === ""){ localStorage.setItem("alone", "1"); return render(); }
   if (t.dataset.mapmode){ paths.setMode(t.dataset.mapmode); return render(); }
@@ -325,19 +383,23 @@ $("#app").addEventListener("click", e => {
   go({...route, series:t.dataset.series});
 });
 $("#drawer").addEventListener("click", async e => {
-  const t = e.target.closest("#dClose,#dReset,[data-read],[data-star],[data-unmark],[data-bookmark],[data-mark],[data-more],[data-file]"), s = find(route.series);
+  const t = e.target.closest("#dClose,#dReset,#dAhead,[data-keep],[data-read],[data-star],[data-unmark],[data-bookmark],[data-mark],[data-more],[data-file]"), s = find(route.series);
   if (!t || !s) return;
   if (t.id === "dClose") return history.back();
   if (t.dataset.read) return read(s);
+  if (t.id === "dAhead"){ const {next} = status(s); return download(s.files.slice(s.files.indexOf(next)).filter(f => !progress.isDone(S.progress, f.id) && !offline.list()[f.id]).slice(0, AHEAD)); }
   if (t.dataset.star){ progress.vote(S.progress, s, voteOf(s) === +t.dataset.star ? null : +t.dataset.star); changed(); return render(); }
   const b = progress.bookmarks(S.progress, s)[t.dataset.unmark ?? t.dataset.bookmark];
   if (b && t.dataset.unmark){ progress.bookmark(S.progress, s, b.file, b.page, null); changed(); return render(); }
   if (b) return go({...route, file:b.file, page:b.page});
   const f = s.files.find(x => x.id === t.closest("[data-file]")?.dataset.file) || s.files[0];
+  const kept = !!offline.list()[f.id], keep = () => kept ? drop([f.id]) : download([f]);
+  if ("keep" in t.dataset) return keep();
   let value = t.dataset.mark;
   if (t.id === "dReset") value = await ask(`Segno come non letti tutti i file di «${s.name}»?`, [["Ricomincia da capo", "0", true], ["Annulla", null]]);
-  else if ("more" in t.dataset) value = await ask(f.name, [["Letto fin qui", "1"], ["Non letto da qui", "0"]]);
+  else if ("more" in t.dataset) value = await ask(f.name, [["Letto fin qui", "1"], ["Non letto da qui", "0"], kept ? ["Rimuovi da questo browser", "keep"] : [`Scarica (${size(f.size)})`, "keep"]]);
   else if (!value) return go({...route, file:f.id});
+  if (value === "keep") return keep();
   if (value){ progress.mark(S.progress, s, f.id, value === "1"); changed(); render(); }
 });
 $("#drawer").addEventListener("change", e => {
@@ -354,10 +416,13 @@ addEventListener("keydown", e => {
   else if (route.series) history.back();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) return look();
-  reader.flush();
+  if (!document.hidden){ reader.back(); offline.resume(); return look(); }
+  reader.leave();
   if (S.account && S.library) sync().catch(() => {});
 });
 setInterval(() => { if (!document.hidden && !reader.reading() && !$("#ask").classList.contains("on") && !picker.isOpen()) look(); }, FRESH);
+addEventListener("online", () => { lastLook = 0; offline.resume(); look(); });
+addEventListener("resize", () => { if (route.tab === "statistiche" && !reader.reading()) statistics.draw(); });
+navigator.serviceWorker?.register("sw.js").catch(() => {});  // without it the site needs the network to open
 drawTheme();
 start();

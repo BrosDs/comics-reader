@@ -1,5 +1,5 @@
 "use strict";
-/* Continuous scrolling and page thumbnails, shared by the reader for Android and the web reader: this file is the
+/* Continuous scrolling, page thumbnails and the chart of the statistics, shared by the reader for Android and the web reader: this file is the
    same in both. Neither view knows where pages come from: they are asked for through the callbacks, only when they are
    near the screen, and dropped when they are far from it. */
 const Views = (() => {
@@ -164,6 +164,40 @@ const Views = (() => {
     box.addEventListener("wheel", e => { box.scrollLeft += e.deltaX || e.deltaY; e.preventDefault(); e.stopPropagation(); }, {passive:false});
     return {open, close, focus, mark, start};
   }
-  return {flow, strip};
+
+  /* --- Statistics --- */
+  const minutes = m => m >= 60 ? `${Math.floor(m/60)} h ${Math.round(m%60)} min` : `${Math.round(m)} min`;
+  const day = (iso, o = {day:"numeric", month:"short"}) => new Date(iso+"T12:00").toLocaleDateString("it-IT", o);
+  /* Bars with the pages read each day, as in the desktop app; a tap or the pointer shows the numbers of a day.
+     The styles come from the classes: the web reader refuses them in the markup. */
+  function daily(box, days){
+    const pad = getComputedStyle(box), room = parseFloat(pad.paddingLeft), W = (box.clientWidth || 340)-room-parseFloat(pad.paddingRight), H = 190, L = 34, B = 22, T = 8, n = days.length;  // px
+    const max = Math.max(10, ...days.map(x => x.pages)), step = [10, 20, 25, 50, 100, 200, 250, 500, 1000].find(s => max/s <= 4) || 2000, top = Math.ceil(max/step)*step;
+    const y = v => T+(H-T-B)*(1-v/top), slot = (W-L)/n, bw = Math.max(3, slot-2);
+    let g = "";
+    for (let v = 0; v <= top; v += step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="gl"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end" class="ax">${v}</text>`;
+    const bars = days.map((x, i) => {
+      const x0 = L+i*slot+1, h = H-B-y(x.pages), r = Math.min(4, bw/2, h);
+      return (x.pages ? `<path class="br" d="M${x0},${H-B} V${H-B-h+r} Q${x0},${H-B-h} ${x0+r},${H-B-h} H${x0+bw-r} Q${x0+bw},${H-B-h} ${x0+bw},${H-B-h+r} V${H-B} Z"/>` : "")
+        + ((n-1-i)%7 === 0 ? `<text x="${Math.min(x0+bw/2, W-18)}" y="${H-6}" text-anchor="middle" class="ax">${day(x.date)}</text>` : "")
+        + `<rect class="hit" data-i="${i}" x="${L+i*slot}" y="${T}" width="${slot}" height="${H-T-B}"/>`;
+    }).join("");
+    box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Pagine lette al giorno negli ultimi 30 giorni">${g}${bars}</svg>`;
+    const tip = make("div", "tip");
+    box.append(tip);
+    const clear = () => box.querySelectorAll(".hit.on").forEach(h => h.classList.remove("on"));
+    const show = e => {
+      const r = e.target.closest?.(".hit");
+      clear(); tip.classList.toggle("on", !!r);
+      if (!r) return;
+      const x = days[+r.dataset.i];
+      r.classList.add("on");
+      tip.replaceChildren(make("b", "", day(x.date, {weekday:"short", day:"numeric", month:"short"})), make("div", "", `${x.pages} pagine${x.min >= .5 ? ` · ${minutes(x.min)}` : ""}${x.files ? ` · ${x.files} ${x.files === 1 ? "finito" : "finiti"}` : ""}`));
+      tip.style.left = room+Math.max(0, Math.min(W-tip.offsetWidth, L+(+r.dataset.i+.5)*slot-tip.offsetWidth/2))+"px";
+    };
+    box.onpointermove = box.onpointerdown = show;
+    box.onpointerleave = e => { if (e.pointerType === "mouse"){ clear(); tip.classList.remove("on"); } };
+  }
+  return {flow, strip, daily, minutes, day};
 })();
 globalThis.Views = Views;  // the web reader imports this file as a module

@@ -31,6 +31,7 @@ const key = k => `${S.account.id}/${k}`;
 /** Value kept for this account, or undefined. */
 export const get = async k => ask((await table("readonly")).get(key(k)));
 export const put = async (k, v) => ask((await table("readwrite")).put(v, key(k)));
+export const del = async k => ask((await table("readwrite")).delete(key(k)));
 
 /** Load what this browser knows of the last account. */
 export async function open(){
@@ -77,6 +78,12 @@ function queue(){
   const b = mail();
   S.progress = structuredClone(S.progress);  // the copy before the exchange stays as it was
   if (outbox.collect(S.progress, S.library, b, readInSplash, S.profile)){ keepMail(b); keep(); }
+}
+/** Name of this browser among the devices of the account. */
+export function device(){
+  const b = mail();
+  if (!localStorage.getItem(key("outbox"))) keepMail(b);
+  return b.device;
 }
 /** Queues of all devices, this one with its latest events. */
 export function boxes(){

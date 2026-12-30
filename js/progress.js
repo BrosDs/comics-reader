@@ -1,13 +1,16 @@
 // Reading progress of one Google account.
 //
 //   {v:1, root:{t, id, name}, series:{<id>:{t, file, page, n, rtl?}}, done:{<file id>:{t, read, s, n?}},
-//    states:{<series id>:{t, v}}, votes:{<series id>:{t, v}}, marks:{<series, file and page>:{t, s, file, page, text}}}
+//    days:{"<date> <device>":{t, pages, files, sec}}, states:{<series id>:{t, v}}, votes:{<series id>:{t, v}}, marks:{<series, file and page>:{t, s, file, page, text}}}
 //
 // Every entry carries the time of its last change (ms): merging two copies keeps the newer entry, so devices can
 // read offline and in any order. `s` is the series it was read from, `n` the pages of a volume read to the end
-// (missing when marked by hand). A null vote or bookmark text removes what was there. {by, i} are added by outbox.js. Ids are Drive's, hence renaming or moving a file does not lose its progress.
+// (missing when marked by hand), `sec` the seconds of reading until the entry leaves for the desktop app. `days` are kept
+// only by who has no desktop app, which has its own statistics.
+// A null vote or bookmark text removes what was there. {by, i} are added by outbox.js. Ids are Drive's, hence renaming or moving a file does not lose its progress.
 
-const MAPS = ["series", "done", "states", "votes", "marks"];
+const MAPS = ["series", "done", "states", "votes", "marks", "days"];
+const MOST = 400;  // pages, at most, from one move: a jump to the end of a long volume is not reading
 export const empty = () => ({v:1, ...Object.fromEntries(MAPS.map(k => [k, {}]))});
 
 const newer = (a, b) => !a ? b : !b ? a : b.t > a.t ? b : a;
@@ -60,15 +63,25 @@ export function status(p, s){
 /* A new position; the reading direction is the only thing that stays. */
 const place = (old, e) => old?.rtl === undefined ? e : {...e, rtl:old.rtl};
 
-/** Page reached. */
-export function reach(p, s, file, page, n, now = Date.now()){
-  p.series[s.id] = place(p.series[s.id], {t:now, file, page, n});
+/* Seconds of a volume not sent yet, with some more. */
+const spent = (at, file, sec) => { const all = sec+(at && !at.by && at.file === file && at.sec || 0); return all ? {sec:all} : {}; };
+
+/** Count what is about to be recorded with reach() or finish(): pages read up to `upto`, `files` finished, seconds. */
+export function count(p, device, s, file, {upto, files = 0, sec = 0}, now = Date.now()){
+  const at = p.series[s.id], d = upto-(at?.file === file ? at.page+1 : 0), k = `${globalThis.Logic.dayOf(new Date(now))} ${device}`, old = p.days[k] || {pages:0, files:0, sec:0};
+  const pages = files ? Math.min(Math.max(0, d), MOST) : d > 0 && d <= MOST ? d : 0;
+  if (pages || files || sec) p.days[k] = {t:now, pages:old.pages+pages, files:old.files+files, sec:old.sec+sec};
+}
+
+/** Page reached, after some seconds of reading. */
+export function reach(p, s, file, page, n, now = Date.now(), sec = 0){
+  p.series[s.id] = place(p.series[s.id], {t:now, file, page, n, ...spent(p.series[s.id], file, sec)});
 }
 
 /** Volume read to the end. */
-export function finish(p, s, file, now = Date.now()){
+export function finish(p, s, file, now = Date.now(), sec = 0){
   const at = p.series[s.id];
-  p.done[file] = {t:now, read:true, s:s.id, n:at?.file === file && at.n || 0};
+  p.done[file] = {t:now, read:true, s:s.id, n:at?.file === file && at.n || 0, ...spent(at, file, sec)};
   p.series[s.id] = place(at, {t:now, file, page:0});
 }
 

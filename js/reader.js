@@ -3,6 +3,7 @@ import * as books from "./books.js";
 import {$, ask, asking} from "./ui.js";
 import "./views.js";
 
+const LINGER = 5;  // s on the last page that are worth recording
 const SAVE = 1200;  // ms on a page before it counts as reached
 const MAX_ZOOM = 6;
 const NIGHTS = ["", "dim", "invert"];
@@ -11,7 +12,7 @@ let view = VIEWS[localStorage.getItem("view")] ? localStorage.getItem("view") : 
 
 let R = null, turnNo = 0, saveT, on = {};
 
-/** Callbacks: close(), subtitle(owner), neighbour(d) -> file or undefined, open(file), page(owner, file, p, n), finished(owner, file) -> buttons [label, action], direction(owner, file, rtl), marks(owner, file) -> bookmarks {page, text}, mark(owner, file, page, text or null to remove), failed(error) -> [text, label, action]. */
+/** Callbacks: close(), subtitle(owner), neighbour(d) -> file or undefined, open(file), page(owner, file, p, n, seconds), finished(owner, file, n, seconds) -> buttons [label, action], direction(owner, file, rtl), marks(owner, file) -> bookmarks {page, text}, mark(owner, file, page, text or null to remove), failed(error) -> [text, label, action]. */
 export function setup(callbacks){ on = callbacks; }
 
 export const reading = () => R;
@@ -22,7 +23,7 @@ const strip = globalThis.Views.strip($("#strip"), {thumb:books.thumb, pick:n => 
 
 export async function show(file, {page = 0, rtl = false, owner}){
   hide();
-  const mine = R = {file, n:0, p:0, count:1, rtl, owner};
+  const mine = R = {file, n:0, p:0, count:1, rtl, owner, clock:globalThis.Logic.clock()};
   $("#name").textContent = file.name; $("#sub").textContent = on.subtitle(owner); drawButtons(); $("#pos").textContent = ""; $("#end").classList.remove("on");
   $("#reader").className = "on ui"; drawDir(); wait("Apro il volume…");
   try{
@@ -37,15 +38,20 @@ export async function show(file, {page = 0, rtl = false, owner}){
 /** Close, recording the page in view. */
 export function hide(){
   if (!R) return;
-  flush(); R = null; turnNo++; flow.close(); strip.close();
+  leave(); R = null; turnNo++; flow.close(); strip.close();
   $("#img").removeAttribute("src"); $("#img2").removeAttribute("src"); $("#img").alt = ""; $("#reader").className = "";
 }
 
-/** Record the page in view now: the browser may be about to stop the app. */
-export function flush(){
+/* Record the page in view; when leaving, also the time spent on it since. */
+function flush(leaving = false){
   clearTimeout(saveT);
-  if (R?.dirty){ R.dirty = false; on.page(R.owner, R.file, R.p, R.n); }
+  if (!R?.n || !R.dirty && !(leaving && !R.done && R.clock.held() >= LINGER)) return;
+  R.dirty = false; on.page(R.owner, R.file, R.p, R.n, R.clock.take());
 }
+/** The page is hidden and the browser may be about to stop it, or the volume is being closed. */
+export function leave(){ if (R){ R.clock.stop(); flush(true); } }
+/** The page is back in view. */
+export function back(){ R?.clock.tick(); }
 
 function wait(text, label, act){
   const w = $("#wait");
@@ -58,7 +64,7 @@ async function go(p){
   if (!R?.n || p < 0) return;
   if (p >= R.n) return finish();
   const mine = ++turnNo;
-  flush();
+  flush(); R.done = false;
   if (scrolling()){ R.failed = false; R.count = 1; wait(""); return flow.on() ? flow.jump(p) : flow.open(R.n, p); }
   R.p = p; R.failed = false; $("#seek").value = p; label(1);
   const slow = setTimeout(() => mine === turnNo && wait("Carico…"), 250);  // ms; no flicker on pages already here
@@ -69,7 +75,7 @@ async function go(p){
     $("#img").src = first.url; $("#img").alt = `Pagina ${p+1}`;
     if (pair) $("#img2").src = pair.url; else $("#img2").removeAttribute("src");
     $("#stage").classList.toggle("two", !!pair); label(R.count);
-    zoom(1, 0, 0); wait(""); strip.start();
+    zoom(1, 0, 0); wait(""); strip.start(); R.clock.tick();
     R.dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, SAVE);
   }catch(e){ if (mine === turnNo){ R.failed = true; trouble(e, () => go(p)); } }
   finally{ clearTimeout(slow); }
@@ -79,7 +85,7 @@ function scrolled(p, loaded){
   if (!R) return;
   if (!loaded) flush();
   R.p = p; $("#seek").value = p; label(1);
-  if (loaded){ strip.start(); R.dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, SAVE); }
+  if (loaded){ strip.start(); R.clock.tick(); R.done = false; R.dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, SAVE); }
 }
 /* The page to show beside p: never beside the cover or a spread. */
 async function facing(p, first){
@@ -117,10 +123,10 @@ async function turn(d){
 
 function finish(){
   if (!R?.n) return;
-  clearTimeout(saveT); R.dirty = false;
+  clearTimeout(saveT); R.dirty = false; R.done = true; R.clock.tick();
   const box = $("#end").firstElementChild, title = document.createElement("b"), name = document.createElement("small");
   box.className = "box"; title.textContent = "Finito!"; name.textContent = R.file.name; box.replaceChildren(title, name);
-  const buttons = [...on.finished(R.owner, R.file), ["Torna all'ultima pagina", () => $("#end").classList.remove("on")], ["Chiudi", on.close]];
+  const buttons = [...on.finished(R.owner, R.file, R.n, R.clock.take()), ["Torna all'ultima pagina", () => $("#end").classList.remove("on")], ["Chiudi", on.close]];
   buttons.forEach(([label, act], i) => { const b = document.createElement("button"); b.textContent = label; b.className = i ? "btn" : "btn pri"; b.onclick = act; box.append(b); });
   $("#end").classList.add("on");
 }
@@ -174,7 +180,14 @@ function tap(x, y){
   tapT = Date.now(); tapTimer = setTimeout(() => { rd.classList.toggle("ui"); strip.focus(); }, 280);
 }
 rd.addEventListener("gesturestart", e => e.preventDefault());  // Safari zooms the whole page otherwise
-addEventListener("resize", () => zoom(1, 0, 0));
+const wide = () => rd.clientWidth >= rd.clientHeight;
+let wasWide = wide();
+addEventListener("resize", () => {
+  zoom(1, 0, 0);
+  if (!R || wasWide === wide()) return;
+  wasWide = wide();
+  if (R.n && view === "double" && !$("#end").classList.contains("on")) go(R.p);  // one page or two
+});
 const direction = () => { R.rtl = !R.rtl; drawDir(); on.direction(R.owner, R.file, R.rtl); };
 const mode = () => {
   const all = Object.keys(VIEWS).filter(v => v !== "double" || rd.clientWidth > 699);  // px; two pages need room

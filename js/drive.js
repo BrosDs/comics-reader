@@ -14,6 +14,7 @@ async function call(path, options = {}){
   let last;
   for (let k = 0; k < TRIES; k++){
     if (k) await nap(300 * 2 ** k);
+    if (!navigator.onLine) throw new Error("Senza rete: si aprono solo i volumi scaricati.");  // before the token: signing in would not work either
     let r;
     try{
       r = await fetch(API + path, {...options, cache:"no-store", headers:{...options.headers, Authorization:"Bearer " + token()}});

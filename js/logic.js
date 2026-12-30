@@ -2,7 +2,7 @@
 /* Reading rules shared by the reader for Android and the web reader: this file is the same in both.
    Reading state = the snapshot written by the PC (libreria.json) plus the events it has not confirmed yet, of this
    device and of the others. The rules are those of the desktop app (mark_items, finish_item, mark_item,
-   recompute_stato in server.py; receive in phone.py); tools/check_logic.py of the Android app compares the two. */
+   recompute_stato, news_of, stats in server.py; receive in phone.py); tools/check_logic.py of the Android app compares the two. */
 const Logic = (() => {
   const DONE = ["letto", "abbandonato"], OWNER = "principale";
   const PERSONAL = ["stato", "letto_fino_a", "letto_vol", "posizione", "verso", "voto", "visto", "segnalibri"];
@@ -113,14 +113,15 @@ const Logic = (() => {
       let t = 0;
       for (const ev of [...events].sort((a, b) => a.i-b.i)){
         t = Math.max(t, ev.t);  // a clock set back must not change the order inside a device
-        if (ev.i > seen && mine(ev, profile)) out.push({t, device, ev});
+        if (ev.i > seen && mine(ev, profile)) out.push({t, device, ev:{...ev, sec:(ev.tempo || []).reduce((s, [i, x]) => i > seen ? s+x : s, 0)}});
       }
     }
     return out.sort((a, b) => a.t-b.t || (a.device < b.device ? -1 : a.device > b.device ? 1 : a.ev.i-b.ev.i)).map(x => x.ev);
   }
   /* Cards by id as a profile sees them, with the unconfirmed events applied and the derived fields filled in.
-     `state` is the queue of this device, `others` those of the other devices. */
-  function build(snap, state, others = [], profile = OWNER){
+     `state` is the queue of this device, `others` those of the other devices; `log`, a list, receives what the
+     events add to the statistics. */
+  function build(snap, state, others = [], profile = OWNER, log = null){
     const states = profile === OWNER ? null : (snap.stati || {})[profile] || {}, notes = new Map();
     for (const n of snap.notes){
       const c = {...n};
@@ -131,6 +132,7 @@ const Logic = (() => {
     for (const ev of pending(snap, [state, ...others.filter(o => o.device !== state.device)], profile)){
       const n = notes.get(ev.id);
       if (!n) continue;
+      if (log) gain(log, n, ev);
       apply(n, ev, last.get(ev.id) > ev.t);
       if (reads(ev)) n.visto = Math.max(n.visto || 0, ev.t);
     }
@@ -142,12 +144,91 @@ const Logic = (() => {
     n.marked = m.items; n.next = m.next; n.done = m.items.filter(i => i.done).length;
   }
 
+  const PARTS = 60;  // pieces of time in one event
+  /* --- Statistics --- */
+  const MOST = 400;  // pages, at most, from one event: a jump to the end of a long volume is not reading
+  /* What an event adds, given the card before it. */
+  function gain(log, n, ev){
+    const pos = String(n.posizione || ""), seen = pos.startsWith(ev.item+"#") ? +pos.slice(ev.item.length+1)+1 || 0 : 0, e = {t:ev.t, id:ev.id, item:ev.item, sec:ev.sec};
+    if (ev.e === "p"){
+      const d = ev.page+1-seen, pages = d > 0 && d <= MOST ? d : 0;
+      if (pages || ev.sec) log.push({...e, pages, files:0});
+    } else if (ev.e === "f" && n.items.some(i => i.key === ev.item)) log.push({...e, n:ev.n || 0, pages:Math.min(Math.max(0, (ev.n || 0)-seen), MOST), files:1});
+  }
+  const DAYS = 30, SHOWN = 40, SESSION = 600;  // days in the chart, finished files listed, s between events of one session
+  const dayOf = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  /* `base` is {giorni:{day:[pages, files, minutes]}, finiti:[newest first], dal, ultimo}, `log` what came after. */
+  function tally(base, log, now = Date.now()){
+    const days = new Map(Object.entries(base.giorni || {}).map(([d, v]) => [d, [...v]])), back = i => { const d = new Date(now); d.setHours(12); d.setDate(d.getDate()-i); return dayOf(d); };
+    let prev = base.ultimo || 0;
+    for (const e of [...log].sort((a, b) => a.t-b.t)){
+      const k = dayOf(new Date(e.t*1000)), d = days.get(k) || [0, 0, 0], gap = e.t-prev;
+      d[0] += e.pages; d[1] += e.files; d[2] += e.sec ? e.sec/60 : prev && gap > 0 && gap <= SESSION ? gap/60 : 0;
+      days.set(k, d); prev = e.t;
+    }
+    const list = Array.from({length:DAYS}, (_, i) => { const date = back(DAYS-1-i), [pages, files, min] = days.get(date) || [0, 0, 0]; return {date, pages, files, min}; });
+    const sum = (l, k) => l.reduce((s, d) => s+d[k], 0), week = list.slice(-7), read = i => days.get(back(i))?.[0] > 0;
+    let streak = 0;
+    for (let i = read(0) ? 0 : 1; read(i); i++) streak++;
+    const since = Math.min(base.dal || Infinity, ...log.map(e => e.t));
+    return {days:list, week_pages:sum(week, "pages"), week_min:Math.round(sum(week, "min")), month_files:sum(list, "files"), streak, rate:Math.round(sum(list, "pages")/DAYS*10)/10,
+      total_pages:[...days.values()].reduce((s, d) => s+d[0], 0), since:since === Infinity ? null : since,
+      history:[...log.filter(e => e.files), ...(base.finiti || [])].sort((a, b) => b.t-a.t).slice(0, SHOWN)};
+  }
+  const TYPICAL = {volume:190, chapter:20, other:30};  // pages of a file, when the PC does not know
+  const RANK = ["in-lettura", "in-pari", "da-leggere"];
+  /* Pages and days left in the series under way, at a rate of pages a day. */
+  function estimates(cards, rate){
+    return cards.filter(n => RANK.includes(n.stato)).map(n => {
+      const left = n.marked.filter(i => !i.done), pages = Math.round(left.reduce((s, i) => s+(n.pagine || TYPICAL[i.kind] || TYPICAL.other), 0));
+      return {id:n.id, stato:n.stato, files:left.length, pages, days:rate ? pages/rate : null};
+    }).filter(e => e.files).sort((a, b) => RANK.indexOf(a.stato)-RANK.indexOf(b.stato) || a.pages-b.pages).slice(0, 12);
+  }
+  /* Statistics of a profile, as those of the desktop app. */
+  function stats(snap, state, others = [], profile = OWNER, now = Date.now()){
+    const log = [], notes = build(snap, state, others, profile, log), out = tally((snap.statistiche || {})[profile] || {}, log, now);
+    return {...out, estimates:estimates([...notes.values()], out.rate)};
+  }
+  /* Seconds of reading: tick() at every page, stop() when the reader goes away, take() what was not taken yet. */
+  function clock(){
+    let last = 0, sum = 0;
+    const tick = (now = Date.now()) => { const gap = (now-last)/1000; if (last && gap > 0 && gap <= SESSION) sum += gap; last = now; };
+    return {tick, stop(now){ tick(now); last = 0; }, take(){ const s = Math.round(sum); sum = Math.max(0, sum-s); return s; }, held:() => Math.round(sum)};
+  }
+
+  /* --- News and downloads --- */
+  const NEW_DAYS = 14;  // a file is new for this long
+  /* {n: unread files just arrived, t: the latest, usciti: chapters to get}, or null. */
+  function news(n, now = Date.now()){
+    if (["in-pausa", "abbandonato"].includes(n.stato)) return null;
+    const start = now/1000-NEW_DAYS*86400, times = n.marked.filter(i => !i.done && i.nuovo > start).map(i => i.nuovo);
+    return times.length || n.usciti ? {n:times.length, t:Math.max(0, ...times), usciti:n.usciti || ""} : null;
+  }
+  /* Files to keep ready: the next `each` of every series under way, the last read first, within `bytes`. `has(key)`
+     tells those that are here anyway, `skip` those the user does not want. */
+  function ahead(cards, {each, bytes, has = () => false, skip = []}){
+    const rows = cards.filter(n => n.next && ["in-lettura", "in-pari"].includes(n.stato)).sort((a, b) => (b.visto || 0)-(a.visto || 0))
+      .map(n => n.marked.slice(n.marked.findIndex(i => i.key === n.next)).filter(i => !i.done || i.key === n.next).slice(0, each));
+    const out = [], full = new Set();
+    let left = bytes;
+    for (let k = 0; k < each; k++) rows.forEach((l, r) => {
+      const i = l[k];
+      if (!i || full.has(r) || i.fmt === "pc" || has(i.key) || skip.includes(i.key) || out.includes(i.key)) return;
+      if (i.size > left) return full.add(r);  // the ones after it are of no use without it
+      left -= i.size; out.push(i.key);
+    });
+    return out;
+  }
+
   /* Record an event (with `pf`, the profile, unless it is the owner); page moves on the same file,
-     votes and states of the same card replace each other under a new number. */
+     votes and states of the same card replace each other under a new number. `sec`, the seconds of reading, are kept
+     apart for every number: the PC may have received some already. */
   function record(state, ev){
     const last = state.events[state.events.length-1];
-    if (last && "psv".includes(ev.e) && last.e === ev.e && last.item === ev.item && last.id === ev.id && last.pf === ev.pf) state.events.pop();
-    ev = {i:++state.last, t:Math.round(Date.now()/1000), ...ev};
+    const again = last && "psv".includes(ev.e) && last.e === ev.e && last.item === ev.item && last.id === ev.id && last.pf === ev.pf && !(last.tempo?.length > PARTS);
+    if (again) state.events.pop();
+    const {sec, ...rest} = ev, i = ++state.last, tempo = [...(again && last.tempo || []), ...(sec > 0 ? [[i, sec]] : [])];
+    ev = {i, t:Math.round(Date.now()/1000), ...rest, ...(tempo.length ? {tempo} : {})};
     state.events.push(ev);
     return ev;
   }
@@ -175,7 +256,7 @@ const Logic = (() => {
       return {...p, passi:steps, nexts:nexts.map(s => s.i), done:main.filter(s => s.stato === "letto").length, tot:main.length};
     });
   }
-  return {build, refresh, apply, record, prune, paths, manga, reads, tidy};
+  return {build, refresh, apply, record, prune, paths, manga, reads, tidy, stats, tally, estimates, clock, news, ahead, dayOf, NEW_DAYS};
 })();
 globalThis.Logic = Logic;  // the web reader imports this file as a module
 if (typeof module !== "undefined") module.exports = Logic;

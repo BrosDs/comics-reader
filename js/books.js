@@ -1,6 +1,7 @@
 // Open volumes, pages fetched ahead and covers.
 import {openCbz, readPage} from "./cbz.js";
 import * as drive from "./drive.js";
+import * as offline from "./offline.js";
 import {get, put} from "./store.js";
 
 const KEPT = 14;  // pages in memory
@@ -8,13 +9,14 @@ const AHEAD = 3;  // pages fetched before they are asked for
 const COVER = 360;  // px, width
 const THUMB = 160;  // px, width
 
-const reader = file => (from, length) => drive.bytes(file.id, from, Math.min(length, file.size-from));
+const reader = file => offline.reader(file) || ((from, length) => drive.bytes(file.id, from, Math.min(length, file.size-from)));
 const pages = new Map();  // "file/page" -> promise of {url, wide}; least recently used first
 let index = {};
 
 /** Open a volume; returns its number of pages. */
 export async function openBook(file){
-  if (index.id !== file.id) index = {id:file.id, read:reader(file), pages:await openCbz(reader(file), file.size)};
+  const local = offline.saved(file.id);  // a volume downloaded or removed since is opened again
+  if (index.id !== file.id || index.local !== local){ const read = reader(file); index = {id:file.id, local, read, pages:await openCbz(read, file.size)}; }
   return index.pages.length;
 }
 

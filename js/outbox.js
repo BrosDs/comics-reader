@@ -1,18 +1,21 @@
 // What is read here, on its way to the Splash desktop app.
 //
 // Splash reads splash-telefono-<device>.json files left in the comics folder: {device, events:[{i, t, e, id, item, ...}]},
-// with e = "p" page reached, "f" volume finished, "m" marked by hand, "s" state, "v" vote, "b" bookmark. It applies them in order of i and answers in its
+// with e = "p" page reached, "f" volume finished, "m" marked by hand, "s" state, "v" vote, "b" bookmark; "tempo" in "p" and "f" is the reading time, [[i, seconds], ...]. It applies them in order of i and answers in its
 // data with the last i seen of every device. A progress entry that became an event carries {by:device, i}: once
 // confirmed it no longer counts, and what Splash says does (see progress.js).
 
 /** Queue of a browser that has never sent anything. */
 export const box = () => ({device:Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, "0")).join(""), last:0, sent:0, file:null, events:[]});
 
+const PARTS = 60;  // pieces of time in one event
 function push(b, ev, profile){
   if (profile) ev.pf = profile;
-  const l = b.events.at(-1);
-  if ("psv".includes(ev.e) && l?.e === ev.e && l.id === ev.id && l.item === ev.item && l.pf === ev.pf) b.events.pop();  // only the last one counts
-  b.events.push({i:++b.last, ...ev});
+  const l = b.events.at(-1), {sec, ...rest} = ev, i = ++b.last;
+  const again = "psv".includes(ev.e) && l?.e === ev.e && l.id === ev.id && l.item === ev.item && l.pf === ev.pf && !(l.tempo?.length > PARTS);
+  if (again) b.events.pop();  // only the last one counts, but for the seconds of reading: Splash may have some already
+  const tempo = [...(again && l.tempo || []), ...(sec > 0 ? [[i, sec]] : [])];
+  b.events.push({i, ...rest, ...(tempo.length ? {tempo} : {})});
   return {by:b.device, i:b.last};
 }
 
@@ -34,11 +37,11 @@ export function collect(p, library, b, known, profile = ""){
     for (const ids of groups.values()){
       const e = p.done[ids[0]], id = e.read ? ids.at(-1) : ids[0], item = s.keys[id];
       const old = !e.s && ids.every(x => known(x) === e.read);  // from before this exchange, and nothing new
-      jobs.push({t:e.t, to:ids.map(x => ["done", x]), s, ev:old ? null : e.n === undefined ? {e:"m", item, read:e.read} : {e:"f", item, n:e.n}});
+      jobs.push({t:e.t, to:ids.map(x => ["done", x]), s, ev:old ? null : e.n === undefined ? {e:"m", item, read:e.read} : {e:"f", item, n:e.n, sec:e.sec}});
     }
     const at = p.series[s.id];
     // the position left by a finished or marked volume says nothing more
-    if (at && !at.by && place.has(at.file)) jobs.push({t:at.t, to:[["series", s.id]], s, position:true, ev:p.done[at.file]?.t === at.t ? null : {e:"p", item:s.keys[at.file], page:at.page}});
+    if (at && !at.by && place.has(at.file)) jobs.push({t:at.t, to:[["series", s.id]], s, position:true, ev:p.done[at.file]?.t === at.t ? null : {e:"p", item:s.keys[at.file], page:at.page, sec:at.sec}});
     for (const [map, ev] of [["states", v => ({e:"s", stato:v})], ["votes", v => ({e:"v", voto:v})]]){
       const e = p[map][s.id];
       if (e && !e.by) jobs.push({t:e.t, to:[[map, s.id]], s, ev:ev(e.v)});
