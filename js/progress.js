@@ -92,6 +92,14 @@ export function mark(p, s, file, read, now = Date.now()){
   p.series[s.id] = place(p.series[s.id], {t:now, file, page:0});
 }
 
+/** Start a series over, or mark all of it as read; `v` is the state it ends up in. */
+export function whole(p, s, all, v, now = Date.now()){
+  const act = all ? "c" : "r", first = s.files[0];
+  for (const f of s.files) p.done[f.id] = {t:now, read:all, s:s.id, act};
+  if (first) p.series[s.id] = place(p.series[s.id], {t:now, file:all ? s.files.at(-1).id : first.id, page:0});
+  p.states[s.id] = {t:now, v, act};
+}
+
 /** Choose the state of a series, whatever was read. */
 export function setState(p, s, v, now = Date.now()){ p.states[s.id] = {t:now, v}; }
 

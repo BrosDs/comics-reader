@@ -2,7 +2,7 @@
 /* Reading rules shared by the reader for Android and the web reader: this file is the same in both.
    Reading state = the snapshot written by the PC (libreria.json) plus the events it has not confirmed yet, of this
    device and of the others. The rules are those of the desktop app (mark_items, finish_item, mark_item,
-   recompute_stato, news_of, stats in server.py; receive in phone.py); tools/check_logic.py of the Android app compares the two. */
+   reset_reading, complete_reading, recompute_stato, news_of, stats in server.py; receive in phone.py); tools/check_logic.py of the Android app compares the two. */
 const Logic = (() => {
   const DONE = ["letto", "abbandonato"], OWNER = "principale";
   const PERSONAL = ["stato", "letto_fino_a", "letto_vol", "posizione", "verso", "voto", "visto", "segnalibri"];
@@ -53,12 +53,31 @@ const Logic = (() => {
     }
   }
 
+  /* Reading started over, or every file read. */
+  function whole(n, all){
+    const nums = k => n.items.filter(i => i.kind === k).map(i => i.num || 0);
+    n.posizione = "";
+    if (!all){
+      n.letto_fino_a = 0; n.letto_vol = null;
+      if (["letto", "in-pari"].includes(n.stato)) n.stato = "in-lettura";
+      return restate(n);
+    }
+    if (!n.items.length) return;
+    if (manga(n)){
+      n.letto_fino_a = Math.max(num(n.letto_fino_a), ...nums("chapter"), ...n.items.filter(i => i.kind === "volume").map(i => i.last || 0));
+      if (nums("volume").length) n.letto_vol = Math.max(num(n.letto_vol), ...nums("volume"));
+    } else n.letto_fino_a = n.items.length;
+    restate(n);
+    if (mark(n).next || !["letto", "in-pari"].includes(n.stato)) n.stato = "letto";  // files without a number, or a series on hold
+  }
+
   /* Apply one event to a card, in place; `newer` tells that the card was read on the PC after the event. */
   function apply(n, ev, newer = false){
     const pos = String(n.posizione || "");
     if (ev.e === "v" || ev.e === "b") return note(n, ev);
     if (newer && ev.e !== "f") return;  // only a finished volume still counts
     if (ev.e === "s") return note(n, ev);
+    if (ev.e === "r" || ev.e === "c") return whole(n, ev.e === "c");
     step(n, ev);
     if (newer && pos && !pos.startsWith(ev.item+"#")) n.posizione = pos;
   }
@@ -103,7 +122,7 @@ const Logic = (() => {
   }
 
   /* Votes, states and bookmarks are not reading. */
-  const reads = ev => "pfm".includes(ev.e);
+  const reads = ev => "pfmrc".includes(ev.e);
   const mine = (ev, profile) => (ev.pf || OWNER) === (profile || OWNER);
   /* Events the PC has not confirmed, of all devices ([{device, events}]), oldest first. */
   function pending(snap, boxes, profile){

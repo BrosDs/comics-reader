@@ -10,7 +10,8 @@ and reading paths are shown instead, and what the owner has read there counts as
 goes back to the desktop app, once allowed: the site leaves a `splash-telefono-<device>.json` file next to the data of
 Splash. Phones and browsers read each other's files too, so they agree even when the PC is off. The profiles of the
 desktop app can be chosen from the menu. `js/logic.js` holds the reading rules and `js/views.js` the continuous
-scrolling and the thumbnails; both are the same files in the reader for Android. Volumes are read with byte ranges,
+scrolling and the thumbnails; `js/guide.js` draws the atlas of the publishing eras, the pages of characters and
+authors and the recaps, whose texts come from the data of the desktop app. The same files are in the reader for Android. Volumes are read with byte ranges,
 one page at a time, so a volume of some GB opens like a small one. Reading progress and the chosen folder are saved in
 the private folder that Google Drive reserves to the app in each account, hence they follow the account from one
 device to another. Lists and covers are kept in the browser, until "Esci" removes them.

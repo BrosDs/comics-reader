@@ -4,6 +4,7 @@ import * as cards from "./cards.js";
 import {cover, watch} from "./covers.js";
 import * as drive from "./drive.js";
 import {buildLibrary} from "./library.js";
+import "./guide.js";
 import * as offline from "./offline.js";
 import * as paths from "./paths.js";
 import * as picker from "./picker.js";
@@ -13,6 +14,7 @@ import * as statistics from "./statistics.js";
 import {S, boxes, changed, device, forget, open, put, setProfile, sync, useAccount} from "./store.js";
 import {$, applyStyles, ask, esc, size, toast} from "./ui.js";
 
+const Guide = globalThis.Guide;
 const OWNER = "principale";  // id of the owner among the profiles of the desktop app
 const FRESH = 60e3;  // ms between two looks at Drive
 const STATES = ["in-lettura", "in-pari", "da-leggere", "in-pausa", "da-procurare", "letto", "abbandonato"];
@@ -157,10 +159,10 @@ const left = (s, t) => t.next ? s.files.length-t.done : 0;
 const percent = (s, t) => s.files.length ? 100*(t.next ? t.done : s.files.length)/s.files.length : 0;
 const count = (s, t) => s.files.length ? `${t.next ? t.done : s.files.length} / ${s.files.length} file` : "";
 const bar = (s, t) => `<div class="prog"><i data-w="${percent(s, t)}"></i></div>`;
-function card(s){
-  const t = status(s), n = left(s, t);
-  return `<div class="card" data-series="${esc(s.id)}" role="button" tabindex="0">${front(s)}<div class="body"><div class="t">${esc(s.name)}</div>
-    <div class="s">${t.next ? `${t.page ? "Riprendi: " : "Prossimo: "}${esc(t.next.name)}` : esc(count(s, t))}</div>${bar(s, t)}<div class="s">${count(s, t)}${n ? ` · <b>${n} da leggere</b>` : ""}</div>
+function card(s, menu){
+  const t = status(s), n = left(s, t), idle = menu === true ? Guide.pause(Math.round(t.t/1000)) : "";
+  return `<div class="card" data-series="${esc(s.id)}" ${menu === true ? `data-menu="${esc(s.id)}"` : ""} role="button" tabindex="0">${menu === true ? `<button class="g-dots" data-dots="${esc(s.id)}" aria-label="Altre azioni" title="Altre azioni">⋯</button>` : ""}${front(s)}<div class="body"><div class="t">${esc(s.name)}</div>
+    <div class="s">${t.next ? `${t.page ? "Riprendi: " : "Prossimo: "}${esc(t.next.name)}` : esc(count(s, t))}</div>${bar(s, t)}<div class="s">${count(s, t)}${n ? ` · <b>${n} da leggere</b>` : ""}</div>${idle ? `<div class="s">Ferma da ${idle}</div>` : ""}
     ${t.next ? `<div class="act"><button class="btn pri sm" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : t.done ? "Continua" : "Inizia"}</button></div>` : ""}</div></div>`;
 }
 const C = {
@@ -180,6 +182,49 @@ function grouped(rows, key, cols, by = (a, b) => order.compare(a, b), title = es
   return [...g].sort((a, b) => by(a[0], b[0])).map(([k, l]) => `<div class="grp">${title(k)} <span class="faint">${l.length}</span></div>${table(l, cols)}`).join("") || '<div class="empty">Niente qui.</div>';
 }
 const byName = (a, b) => order.compare(a.name, b.name), place = s => s.note?.ordine ?? 99;
+
+/* --- Atlas, recaps and the menu of a card --- */
+function guideContext(){
+  const {snap} = S.cards;
+  return {atlases:snap.atlanti || [], paths:pathList(), canAdd:false, query, pill:paths.pill,
+    cards:S.library.filter(s => s.note).map(s => { const t = status(s), n = s.note; return {id:s.id, title:s.name, stato:stateOf(s), anni:n.anni, autori:n.autori, personaggi:n.personaggi, files:n.items.length, ready:!!t.next && s.files.length > 0, visto:t.t/1000}; }),
+    cover:(id, title) => { const s = id && find(id); return s ? front(s) : cover(null, title); }};
+}
+const aboutCard = s => s.note ? Guide.about({atlases:S.cards.snap.atlanti || []}, {id:s.id, anni:s.note.anni, autori:s.note.autori, personaggi:s.note.personaggi}) : "";
+function recapsOf(s){
+  if (!s.note) return [];
+  const t = status(s), idOf = new Map(Object.entries(s.keys).map(([id, key]) => [key, id]));
+  return Guide.recaps(S.cards.snap.riassunti, pathList(), s.id, s.name, key => !t.next || progress.isDone(S.progress, idOf.get(key)));
+}
+function showRecaps(s){
+  const box = $("#ask"), l = recapsOf(s);
+  box.firstElementChild.innerHTML = `<h2>Dove eravamo rimasti</h2>${l.map((r, i) => `<details class="g-recap" ${i ? "" : "open"}><summary>${esc(r.title)}${r.upto ? `, fino a ${esc(r.upto)}` : ""}</summary>${Guide.prose(r.text)}</details>`).join("")}<button class="btn" data-c>Chiudi</button>`;
+  box.classList.add("on"); box.firstElementChild.scrollTop = 0;
+  box.onclick = e => { if (e.target === box || e.target.closest("[data-c]")) box.classList.remove("on"); };
+}
+async function cardMenu(s, x, y){
+  const what = await Guide.menu(x, y, [["Apri la scheda", "open"], ...(recapsOf(s).length ? [["Dove eravamo rimasti", "recap"]] : []), ["Segna tutto come letto", "all"], ["Azzera e togli dalla lettura", "none", true]]);
+  if (what === "open") return go({...route, series:s.id});
+  if (what === "recap") return showRecaps(s);
+  if (!what) return;
+  const all = what === "all", n = s.note, ongoing = n && manga(s) && (n.in_corso || Number(n.n_mancanti) > 0);
+  if (!await ask(all ? `Segno come letti tutti i file di «${s.name}»?` : `Azzero «${s.name}»? I file letti e la pagina salvata si perdono e la serie torna tra quelle da leggere.`, [[all ? "Segna tutto come letto" : "Azzera", true, true], ["Annulla", null]])) return;
+  progress.whole(S.progress, s, all, all ? ongoing ? "in-pari" : "letto" : "da-leggere"); changed(); render();
+  toast(all ? "Segnata come letta" : "Lettura azzerata");
+}
+function guideAct(value){
+  const a = Guide.act(value);
+  if (!a) return;
+  if (a.open) return go({...route, series:a.open});
+  if (a.read) return read(find(a.read));
+  const tab = a.path ? "percorsi" : "atlante";
+  localStorage.setItem("tab", tab);
+  const same = route.tab === tab;
+  if (!same || route.series) go({tab}, !route.series);
+  if (same) render();  // going to the page one is on only closes the card
+  if (a.top) scrollTo(0, 0);
+  if (a.path) [...document.querySelectorAll(".path")].find(p => p.querySelector(".hd b").textContent === a.path)?.scrollIntoView({block:"center"});
+}
 
 /* What is new in a series; without the desktop app the dates are those of Drive. */
 function newsOf(s){
@@ -213,12 +258,12 @@ function downloads(){
 }
 
 /* --- Screens --- */
-const TABS = [["home", "Home"], ["percorsi", "Percorsi"], ["manga", "Manga"], ["comics", "Comics"], ["serie", "Serie"], ["procurare", "Da procurare"], ["letti", "Letti"], ["tutto", "Tutto"], ["scaricati", "Scaricati"], ["statistiche", "Statistiche"]];
+const TABS = [["home", "Home"], ["percorsi", "Percorsi"], ["atlante", "Atlante"], ["manga", "Manga"], ["comics", "Comics"], ["serie", "Serie"], ["procurare", "Da procurare"], ["letti", "Letti"], ["tutto", "Tutto"], ["scaricati", "Scaricati"], ["statistiche", "Statistiche"]];
 const NEWS_SHOWN = 8;  // series; the others are counted
 const AHEAD = 3;  // volumes downloaded with one tap
 function tabs(){
-  const with_ = S.cards ? ["percorsi", "manga", "comics", "procurare"] : ["serie"];
-  return TABS.filter(([k]) => ["home", "letti", "tutto", "scaricati", "statistiche", ...with_].includes(k) && (k !== "percorsi" || S.cards.snap.paths.length));
+  const with_ = S.cards ? ["percorsi", "atlante", "manga", "comics", "procurare"] : ["serie"];
+  return TABS.filter(([k]) => ["home", "letti", "tutto", "scaricati", "statistiche", ...with_].includes(k) && (k !== "percorsi" || S.cards.snap.paths.length) && (k !== "atlante" || S.cards.snap.atlanti?.length));
 }
 const VIEWS = {
   home(list){
@@ -230,12 +275,13 @@ const VIEWS = {
     const steps = pathList().flatMap(p => p.nexts.map(i => [p, p.passi[i]]));
     const offer = unlinked() && !localStorage.getItem("alone") ? '<div class="callout offer"><span>Quello che leggi qui non arriva ancora a Splash sul PC. Google ti chiederà il permesso di salvare un file nel tuo Drive.</span><button class="btn sm pri" data-link="1">Collega</button><button class="btn sm" data-link="">Non ora</button></div>' : "";
     return `${offer}<div class="stats">${numbers.map(([v, l]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("")}</div>
-      <h2>Continua a leggere</h2>${reading.length ? `<div class="grid">${reading.map(card).join("")}</div>` : '<div class="empty">Niente in corso. Scegli qualcosa dalla coda qui sotto.</div>'}
+      <h2>Continua a leggere</h2>${reading.length ? `<div class="grid">${reading.map(s => card(s, true)).join("")}</div>` : '<div class="empty">Niente in corso. Scegli qualcosa dalla coda qui sotto.</div>'}
       ${news(list)}<h2>Prossimi in coda</h2>${queue.length ? `<div class="grid">${queue.map(card).join("")}</div>` : '<div class="empty">La coda è vuota.</div>'}` +
       (steps.length ? `<h2>Prossimo passo nei percorsi</h2><table><thead><tr><th class="w-t">Percorso</th><th>Prossimo passo</th><th class="w-st">Stato</th><th class="w-go"></th></tr></thead><tbody>${steps.map(([p, s]) => { const h = find(s.note_id);
         return `<tr ${h ? `data-series="${esc(h.id)}"` : ""}><td>${esc(p.nome)} <span class="faint">${p.done}/${p.tot}</span></td><td>${esc(s.titolo)}</td><td>${paths.pill(s.stato)}</td><td>${h?.files.length ? `<button class="btn sm pri" data-read="${esc(h.id)}">▶ Leggi</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : "");
   },
   percorsi: () => paths.view(pathList().filter(p => !query || `${p.nome} ${p.passi.map(s => s.titolo).join(" ")}`.toLowerCase().includes(query)), find),
+  atlante: () => Guide.view(guideContext()),
   manga: list => grouped(list.filter(s => s.note && manga(s)).sort(byName), stateOf, ["t", "pr", "rd", "mi", "vo", "go"], (a, b) => STATES.indexOf(a)-STATES.indexOf(b), paths.pill),
   comics: list => `<p class="muted">Raggruppate per gruppo e ordinate per “#”. Per l'ordine tra saghe diverse guarda i Percorsi.</p>` + grouped(list.filter(s => !s.note || !manga(s)).sort((a, b) => place(a)-place(b) || byName(a, b)), s => s.group || "—", ["or", "t", "st", "pr", "vo", "go"]),
   serie: list => grouped(list, s => s.group || "—", ["t", "st", "pr", "go"]),
@@ -256,6 +302,7 @@ function render(){
   app.innerHTML = VIEWS[route.tab](S.library.filter(s => !query || `${s.name} ${s.group}`.toLowerCase().includes(query)));
   applyStyles(app); watch(app);
   if (route.tab === "percorsi") paths.bind();
+  if (route.tab === "atlante") Guide.bind(app);
   if (route.tab === "statistiche") statistics.draw();
   scrollTo(0, y);
   drawDrawer();
@@ -271,10 +318,13 @@ function drawDrawer(){
   if (!s) return;
   const t = status(s), n = s.note, top = box.scrollTop, state = stateOf(s), vote = voteOf(s), marks = progress.bookmarks(S.progress, s), all = pathList(), mine = all.filter(p => p.passi.some(x => x.note_id === s.id));
   const after = mine.flatMap(p => { const me = p.passi.find(x => x.note_id === s.id), k = p.passi.indexOf(me); return (p.corsie.length ? p.passi.filter(x => x.dopo.includes(me.id)) : p.passi.slice(k+1, k+2)).map(x => [p, x]); });
+  const recaps = recapsOf(s), idle = Guide.pause(Math.round(t.t/1000));
   const ahead = t.next ? s.files.slice(s.files.indexOf(t.next)).filter(f => !progress.isDone(S.progress, f.id) && !offline.list()[f.id]).slice(0, AHEAD) : [];
   box.innerHTML = `<div class="dhero"><div class="bd">${front(s)}</div><button class="btn sm ghost" id="dClose" title="Chiudi (Esc)">✕</button>${front(s)}<div class="dmeta">
       <div class="faint">${esc([...new Set([n && (n.editore || (manga(s) ? "Manga" : n.tipo)), s.group].filter(Boolean))].join(" · "))}</div><h3>${esc(s.name)}</h3><div>${paths.pill(state)}</div>${bar(s, t)}<small>${count(s, t)}${vote ? ` · ${"★".repeat(vote)}` : ""}</small></div></div>
     <div class="db"><div class="acts">${t.next ? `<button class="btn pri" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : "Leggi"}: ${esc(t.next.name)}</button>` : ""}${ahead.length ? `<button class="btn" id="dAhead" title="Per leggerli senza rete">⤓ ${ahead.length === 1 ? "Scarica il prossimo" : `Prossimi ${ahead.length}`} (${size(ahead.reduce((x, f) => x+f.size, 0))})</button>` : ""}${t.started && s.files.length ? '<button class="btn ghost" id="dReset">↺ Ricomincia da capo</button>' : ""}</div>
+    ${recaps.length ? `<div class="callout"><b>Dove eravamo rimasti</b>${idle ? `: ferma da ${idle}` : ""} <button class="btn sm" id="dRecap">↺ Riassunto</button></div>` : idle && t.next && t.started ? `<div class="callout">Ferma da ${idle}.</div>` : ""}
+    ${aboutCard(s)}
     <div class="form"><label for="dState">Stato</label><select class="in" id="dState">${choices(s, state).map(k => `<option value="${k}" ${k === state ? "selected" : ""}>${paths.NAMES[k]}</option>`).join("")}</select>
       <label>Voto</label><div class="stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${vote >= i ? "on" : ""}" aria-label="${i} su 5">★</button>`).join("")}</div></div>
     ${n?.mancanti ? `<div class="callout">Mancano: <b>${esc(n.mancanti)}</b></div>` : ""}${s.other ? `<div class="callout">Altri ${s.other} file sono in formati che qui non si aprono (PDF, CBR, pagine web).</div>` : ""}
@@ -324,7 +374,9 @@ reader.setup({
     if (!S.cards?.mine) progress.count(S.progress, device(), s, f.id, {upto:n, files:1, sec});
     progress.finish(S.progress, s, f.id, Date.now(), sec); changed();
     const {next} = status(s);
-    return next ? [[`Prossimo: ${next.name}`, () => openFile(next)]] : [];
+    if (next) return [[`Prossimo: ${next.name}`, () => openFile(next)]];
+    const l = Guide.after(pathList(), id).map(x => [x, find(x.note_id)]).filter(([, m]) => m?.files.length && status(m).next);
+    return l.slice(0, 3).map(([x, m]) => [`Prosegue in: ${x.titolo}`, () => go({...route, series:m.id, file:status(m).next.id, page:undefined}, true)]);
   },
   direction(id, f, rtl){ S.progress.series[id] = {file:f.id, page:status(find(id)).page, ...S.progress.series[id], t:Date.now(), rtl}; changed(); },
   marks: (id, f) => progress.bookmarks(S.progress, find(id)).filter(b => b.file === f.id),
@@ -370,8 +422,10 @@ $("#account").onclick = async () => {
 };
 $("#scrim").onclick = () => history.back();
 $("#app").addEventListener("click", e => {
-  const t = e.target.closest("[data-link],[data-read],[data-mapmode],[data-resume],[data-clean],[data-drop],[data-open],[data-series]");
+  const t = e.target.closest("[data-g],[data-dots],[data-link],[data-read],[data-mapmode],[data-resume],[data-clean],[data-drop],[data-open],[data-series]");
   if (!t || !S.library) return;
+  if (t.dataset.g) return guideAct(t.dataset.g);
+  if (t.dataset.dots){ const r = t.getBoundingClientRect(); return cardMenu(find(t.dataset.dots), r.left, r.bottom+4); }
   if ("resume" in t.dataset) return offline.resume();
   if ("clean" in t.dataset) return drop(readHere());
   if (t.dataset.drop) return drop([t.dataset.drop]);
@@ -382,9 +436,12 @@ $("#app").addEventListener("click", e => {
   if (t.dataset.read) return read(find(t.dataset.read));
   go({...route, series:t.dataset.series});
 });
+$("#app").addEventListener("contextmenu", e => { const c = e.target.closest("[data-menu]"); if (c && S.library){ e.preventDefault(); cardMenu(find(c.dataset.menu), e.clientX, e.clientY); } });
 $("#drawer").addEventListener("click", async e => {
-  const t = e.target.closest("#dClose,#dReset,#dAhead,[data-keep],[data-read],[data-star],[data-unmark],[data-bookmark],[data-mark],[data-more],[data-file]"), s = find(route.series);
+  const t = e.target.closest("[data-g],#dRecap,#dClose,#dReset,#dAhead,[data-keep],[data-read],[data-star],[data-unmark],[data-bookmark],[data-mark],[data-more],[data-file]"), s = find(route.series);
   if (!t || !s) return;
+  if (t.dataset.g) return guideAct(t.dataset.g);
+  if (t.id === "dRecap") return showRecaps(s);
   if (t.id === "dClose") return history.back();
   if (t.dataset.read) return read(s);
   if (t.id === "dAhead"){ const {next} = status(s); return download(s.files.slice(s.files.indexOf(next)).filter(f => !progress.isDone(S.progress, f.id) && !offline.list()[f.id]).slice(0, AHEAD)); }

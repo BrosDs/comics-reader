@@ -2,8 +2,8 @@
 // volumes are kept by js/offline.js, and the requests to Google are left alone.
 const CACHE = "shell";
 const PATIENCE = 4000;  // ms given to the network before the kept copy is used
-const FILES = ["./", "app.css", "manifest.webmanifest", "privacy.html", "terms.html", "icons/icon-180.png", "icons/icon-512.png", "js/app.js", "js/auth.js", "js/books.js", "js/cards.js",
-  "js/cbz.js", "js/config.js", "js/covers.js", "js/drive.js", "js/library.js", "js/logic.js", "js/offline.js", "js/outbox.js", "js/paths.js", "js/picker.js", "js/progress.js",
+const FILES = ["./", "app.css", "guide.css", "manifest.webmanifest", "privacy.html", "terms.html", "icons/icon-180.png", "icons/icon-512.png", "js/app.js", "js/auth.js", "js/books.js", "js/cards.js",
+  "js/cbz.js", "js/config.js", "js/covers.js", "js/drive.js", "js/guide.js", "js/library.js", "js/logic.js", "js/offline.js", "js/outbox.js", "js/paths.js", "js/picker.js", "js/progress.js",
   "js/reader.js", "js/statistics.js", "js/store.js", "js/theme.js", "js/ui.js", "js/views.js"];
 
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, {cache:"no-cache"})))).then(() => self.skipWaiting())));

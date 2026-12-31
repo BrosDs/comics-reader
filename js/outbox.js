@@ -1,7 +1,7 @@
 // What is read here, on its way to the Splash desktop app.
 //
 // Splash reads splash-telefono-<device>.json files left in the comics folder: {device, events:[{i, t, e, id, item, ...}]},
-// with e = "p" page reached, "f" volume finished, "m" marked by hand, "s" state, "v" vote, "b" bookmark; "tempo" in "p" and "f" is the reading time, [[i, seconds], ...]. It applies them in order of i and answers in its
+// with e = "p" page reached, "f" volume finished, "m" marked by hand, "s" state, "v" vote, "b" bookmark, "r" started over, "c" all read; "tempo" in "p" and "f" is the reading time, [[i, seconds], ...]. It applies them in order of i and answers in its
 // data with the last i seen of every device. A progress entry that became an event carries {by:device, i}: once
 // confirmed it no longer counts, and what Splash says does (see progress.js).
 
@@ -29,7 +29,7 @@ export function collect(p, library, b, known, profile = ""){
     for (const f of s.files){
       const e = p.done[f.id];
       // a volume may be in more cards: it goes to the one it was read from
-      if (!e || e.by || taken.has(f.id) || e.s && e.s !== s.id) continue;
+      if (!e || e.by || e.act || taken.has(f.id) || e.s && e.s !== s.id) continue;
       taken.add(f.id);
       const k = `${e.t} ${e.read} ${e.n === undefined ? "" : f.id}`;  // one mark by hand changes many volumes
       groups.set(k, [...(groups.get(k) || []), f.id]);
@@ -44,7 +44,10 @@ export function collect(p, library, b, known, profile = ""){
     if (at && !at.by && place.has(at.file)) jobs.push({t:at.t, to:[["series", s.id]], s, position:true, ev:p.done[at.file]?.t === at.t ? null : {e:"p", item:s.keys[at.file], page:at.page, sec:at.sec}});
     for (const [map, ev] of [["states", v => ({e:"s", stato:v})], ["votes", v => ({e:"v", voto:v})]]){
       const e = p[map][s.id];
-      if (e && !e.by) jobs.push({t:e.t, to:[[map, s.id]], s, ev:ev(e.v)});
+      if (!e || e.by) continue;
+      // one event speaks for the whole card, whatever files are known here; what was read afterwards has its own
+      const all = e.act ? s.files.filter(f => p.done[f.id]?.act && p.done[f.id].t === e.t).map(f => ["done", f.id]) : [];
+      jobs.push({t:e.t, to:[[map, s.id], ...all], s, ev:e.act ? {e:e.act} : ev(e.v)});
     }
     for (const [k, e] of Object.entries(p.marks)) if (!e.by && e.s === s.id && s.keys[e.file]) jobs.push({t:e.t, to:[["marks", k]], s, ev:{e:"b", item:s.keys[e.file], page:e.page, text:e.text}});
   }

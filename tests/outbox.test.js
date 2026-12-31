@@ -52,3 +52,12 @@ test("outbox: state, vote and bookmarks go once, and what the desktop app says t
   assert.deepEqual([P.voteOf(p, s), P.bookmarks(p, s).map(x => x.text)], [5, ["here"]]);
   P.setBase({done:new Set(), series:{}, acks:{[b.device]:b.last}}); assert.deepEqual([P.voteOf(p, s), P.bookmarks(p, s).map(x => x.text)], [2, ["pc"]]);
 });
+test("outbox: starting over or completing a series is one event, and later reading has its own", () => {
+  const [p, b] = fresh(["a", "b"]);
+  P.whole(p, one, false, "da-leggere", 1000); O.collect(p, all, b, P.readInSplash);
+  assert.deepEqual([P.status(p, one).done, P.status(p, one).next.id, P.status(p, one).state.v], [0, "a", "da-leggere"]);
+  P.reach(p, one, "a", 3, 9, 2000); O.collect(p, all, b, P.readInSplash);
+  P.whole(p, one, true, "letto", 3000); O.collect(p, all, b, P.readInSplash); assert.equal(O.collect(p, all, b, P.readInSplash), false);
+  assert.deepEqual(b.events.map(e => [e.e, e.id, e.item]), [["r", "one", undefined], ["p", "one", "K/a.cbz"], ["c", "one", undefined]]);
+  assert.deepEqual([P.status(p, one).done, P.status(p, one).next], [4, null]);
+});
