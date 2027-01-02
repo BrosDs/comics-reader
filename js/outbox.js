@@ -12,7 +12,7 @@ const PARTS = 60;  // pieces of time in one event
 function push(b, ev, profile){
   if (profile) ev.pf = profile;
   const l = b.events.at(-1), {sec, ...rest} = ev, i = ++b.last;
-  const again = "psv".includes(ev.e) && l?.e === ev.e && l.id === ev.id && l.item === ev.item && l.pf === ev.pf && !(l.tempo?.length > PARTS);
+  const again = "psvl".includes(ev.e) && l?.e === ev.e && l.id === ev.id && l.item === ev.item && l.pf === ev.pf && !(l.tempo?.length > PARTS);
   if (again) b.events.pop();  // only the last one counts, but for the seconds of reading: Splash may have some already
   const tempo = [...(again && l.tempo || []), ...(sec > 0 ? [[i, sec]] : [])];
   b.events.push({i, ...rest, ...(tempo.length ? {tempo} : {})});
@@ -42,8 +42,8 @@ export function collect(p, library, b, known, profile = ""){
     const at = p.series[s.id];
     // the position left by a finished or marked volume says nothing more
     if (at && !at.by && place.has(at.file)) jobs.push({t:at.t, to:[["series", s.id]], s, position:true, ev:p.done[at.file]?.t === at.t ? null : {e:"p", item:s.keys[at.file], page:at.page, sec:at.sec}});
-    for (const [map, ev] of [["states", v => ({e:"s", stato:v})], ["votes", v => ({e:"v", voto:v})]]){
-      const e = p[map][s.id];
+    for (const [map, ev] of [["states", v => ({e:"s", stato:v})], ["votes", v => ({e:"v", voto:v})], ["favs", v => ({e:"l", fav:!!v})]]){
+      const e = p[map]?.[s.id];
       if (!e || e.by) continue;
       // one event speaks for the whole card, whatever files are known here; what was read afterwards has its own
       const all = e.act ? s.files.filter(f => p.done[f.id]?.act && p.done[f.id].t === e.t).map(f => ["done", f.id]) : [];

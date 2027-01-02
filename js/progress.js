@@ -9,7 +9,7 @@
 // only by who has no desktop app, which has its own statistics.
 // A null vote or bookmark text removes what was there. {by, i} are added by outbox.js. Ids are Drive's, hence renaming or moving a file does not lose its progress.
 
-const MAPS = ["series", "done", "states", "votes", "marks", "days"];
+const MAPS = ["series", "done", "states", "votes", "favs", "marks", "days"];
 const MOST = 400;  // pages, at most, from one move: a jump to the end of a long volume is not reading
 export const empty = () => ({v:1, ...Object.fromEntries(MAPS.map(k => [k, {}]))});
 
@@ -106,6 +106,10 @@ export function setState(p, s, v, now = Date.now()){ p.states[s.id] = {t:now, v}
 /** Vote from 1 to 5, or null for none. */
 export function vote(p, s, v, now = Date.now()){ p.votes[s.id] = {t:now, v}; }
 export function voteOf(p, s){ const own = live(p.votes[s.id]); return (own ? own.v : s.note?.voto) || 0; }
+
+/** Favorite toggle (readlist heart), per profile. */
+export function setFav(p, s, v, now = Date.now()){ (p.favs ||= {})[s.id] = {t:now, v:!!v}; }
+export function favOf(p, s){ const own = live(p.favs?.[s.id]); return own ? !!own.v : !!s.note?.preferito; }
 
 /** Bookmark on a page, with an optional text; null removes it. */
 export function bookmark(p, s, file, page, text, now = Date.now()){ p.marks[`${s.id} ${file}#${page}`] = {t:now, s:s.id, file, page, text}; }

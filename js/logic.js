@@ -5,7 +5,7 @@
    reset_reading, complete_reading, recompute_stato, news_of, stats in server.py; receive in phone.py); tools/check_logic.py of the Android app compares the two. */
 const Logic = (() => {
   const DONE = ["letto", "abbandonato"], OWNER = "principale";
-  const PERSONAL = ["stato", "letto_fino_a", "letto_vol", "posizione", "verso", "voto", "visto", "segnalibri"];
+  const PERSONAL = ["stato", "letto_fino_a", "letto_vol", "posizione", "verso", "voto", "preferito", "visto", "segnalibri"];
   const num = x => { const v = parseFloat(x); return isNaN(v) ? 0 : v; };
   const manga = n => n.tipo === "manga";
 
@@ -45,6 +45,7 @@ const Logic = (() => {
   const tidy = text => [...String(text ?? "").replace(/\s+/g, " ").trim()].slice(0, 300).join("");  // characters
   function note(n, ev){
     if (ev.e === "v") n.voto = ev.voto || null;
+    else if (ev.e === "l") n.preferito = !!ev.fav;
     else if (ev.e === "s"){ n.stato = ev.stato; if (ev.stato === "letto") n.posizione = ""; }
     else {
       const place = b => n.items.findIndex(i => i.key === b.key), l = (n.segnalibri || []).filter(b => b.key !== ev.item || b.page !== ev.page);
@@ -74,7 +75,7 @@ const Logic = (() => {
   /* Apply one event to a card, in place; `newer` tells that the card was read on the PC after the event. */
   function apply(n, ev, newer = false){
     const pos = String(n.posizione || "");
-    if (ev.e === "v" || ev.e === "b") return note(n, ev);
+    if (ev.e === "v" || ev.e === "b" || ev.e === "l") return note(n, ev);
     if (newer && ev.e !== "f") return;  // only a finished volume still counts
     if (ev.e === "s") return note(n, ev);
     if (ev.e === "r" || ev.e === "c") return whole(n, ev.e === "c");
@@ -244,7 +245,7 @@ const Logic = (() => {
      apart for every number: the PC may have received some already. */
   function record(state, ev){
     const last = state.events[state.events.length-1];
-    const again = last && "psv".includes(ev.e) && last.e === ev.e && last.item === ev.item && last.id === ev.id && last.pf === ev.pf && !(last.tempo?.length > PARTS);
+    const again = last && "psvl".includes(ev.e) && last.e === ev.e && last.item === ev.item && last.id === ev.id && last.pf === ev.pf && !(last.tempo?.length > PARTS);
     if (again) state.events.pop();
     const {sec, ...rest} = ev, i = ++state.last, tempo = [...(again && last.tempo || []), ...(sec > 0 ? [[i, sec]] : [])];
     ev = {i, t:Math.round(Date.now()/1000), ...rest, ...(tempo.length ? {tempo} : {})};

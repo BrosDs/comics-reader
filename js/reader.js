@@ -9,6 +9,7 @@ const MAX_ZOOM = 6;
 const NIGHTS = ["", "dim", "invert"];
 const VIEWS = {page:["one", "Pagina singola (M)"], double:["pair", "Doppia pagina (M)"], scroll:["", "Scorrimento continuo (M)"]};
 let view = VIEWS[localStorage.getItem("view")] ? localStorage.getItem("view") : localStorage.getItem("double") === "1" ? "double" : "page", night = localStorage.getItem("night") || "";
+let offset = localStorage.getItem("offset") === "1", autoNext = localStorage.getItem("autonext") === "1";
 
 let R = null, turnNo = 0, saveT, on = {};
 
@@ -18,7 +19,7 @@ export function setup(callbacks){ on = callbacks; }
 export const reading = () => R;
 
 const scrolling = () => view === "scroll";
-const flow = globalThis.Views.flow($("#flow"), {load:n => books.page(n), page:scrolled, end:finish, failed:e => on.failed(e)});
+const flow = globalThis.Views.flow($("#flow"), {load:n => books.page(n), page:scrolled, end:() => finish(autoNext), failed:e => on.failed(e)});
 const strip = globalThis.Views.strip($("#strip"), {thumb:books.thumb, pick:n => go(n)});
 
 export async function show(file, {page = 0, rtl = false, owner}){
@@ -38,7 +39,7 @@ export async function show(file, {page = 0, rtl = false, owner}){
 /** Close, recording the page in view. */
 export function hide(){
   if (!R) return;
-  leave(); R = null; turnNo++; flow.close(); strip.close();
+  leave(); R = null; turnNo++; flow.close(); strip.close(); $("#pickbox").hidden = true;
   $("#img").removeAttribute("src"); $("#img2").removeAttribute("src"); $("#img").alt = ""; $("#reader").className = "";
 }
 
@@ -87,9 +88,9 @@ function scrolled(p, loaded){
   R.p = p; $("#seek").value = p; label(1);
   if (loaded){ strip.start(); R.clock.tick(); R.done = false; R.dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, SAVE); }
 }
-/* The page to show beside p: never beside the cover or a spread. */
+/* The page to show beside p: respects cover offset toggle (`offset`). */
 async function facing(p, first){
-  if (view !== "double" || p < 1 || p+1 >= R.n || first.wide || rd.clientWidth < rd.clientHeight) return null;
+  if (view !== "double" || (!offset && p < 1) || p+1 >= R.n || first.wide || rd.clientWidth < rd.clientHeight) return null;
   const next = await books.page(p+1);
   return next.wide ? null : next;
 }
@@ -113,7 +114,7 @@ async function turn(d){
   if (R.failed) return go(R.p);
   if (d > 0) return go(R.p+R.count);
   const at = R.p;
-  if (view === "double" && at > 2){
+  if (view === "double" && at > (offset ? 1 : 2)){
     const before = await books.page(at-2).catch(() => null);
     if (R?.p !== at) return;
     if (before && await facing(at-2, before).catch(() => null)) return R?.p === at && go(at-2);
@@ -121,20 +122,41 @@ async function turn(d){
   go(at-1);
 }
 
-function finish(){
+function finish(auto = false){
   if (!R?.n) return;
   clearTimeout(saveT); R.dirty = false; R.done = true; R.clock.tick();
+  const actions = on.finished(R.owner, R.file, R.n, R.clock.take());
+  if (auto && on.neighbour(1)) return on.open(on.neighbour(1));
   const box = $("#end").firstElementChild, title = document.createElement("b"), name = document.createElement("small");
   box.className = "box"; title.textContent = "Finito!"; name.textContent = R.file.name; box.replaceChildren(title, name);
-  const buttons = [...on.finished(R.owner, R.file, R.n, R.clock.take()), ["Torna all'ultima pagina", () => $("#end").classList.remove("on")], ["Chiudi", on.close]];
+  const buttons = [...actions, ["Torna all'ultima pagina", () => $("#end").classList.remove("on")], ["Chiudi", on.close]];
   buttons.forEach(([label, act], i) => { const b = document.createElement("button"); b.textContent = label; b.className = i ? "btn" : "btn pri"; b.onclick = act; box.append(b); });
   $("#end").classList.add("on");
 }
 function drawButtons(){
   const icon = document.createElement("i"), m = $("#mode");
   [icon.className, m.title] = VIEWS[view]; m.dataset.view = view; m.replaceChildren(scrolling() ? "⇅" : icon); $("#stage").hidden = scrolling(); $("#dir").hidden = scrolling();
+  $("#offset").hidden = view !== "double"; $("#offset").classList.toggle("on", offset);
+  $("#autonext").hidden = !scrolling(); $("#autonext").classList.toggle("on", autoNext);
   $("#night").textContent = {"":"☾", dim:"☾ notte", invert:"☾ inverti"}[night]; $("#stage").dataset.night = $("#flow").dataset.night = night;
   $("#prev").disabled = !on.neighbour(-1); $("#next").disabled = !on.neighbour(1);
+}
+function drawPicker(q = ""){
+  const list = globalThis.Catalog ? globalThis.Catalog.filterItems(on.items?.(R.owner) || [], {q}) : (on.items?.(R.owner) || []);
+  const box = $("#picklist");
+  box.replaceChildren(...list.map(it => {
+    const b = document.createElement("button");
+    if (it.id === R.file.id) b.className = "cur"; else if (it.done) b.className = "done";
+    b.textContent = `${it.id === R.file.id ? "▶ " : it.done ? "✓ " : "· "}${it.name}`;
+    b.onclick = () => { $("#pickbox").hidden = true; on.open(it.file); };
+    return b;
+  }));
+}
+function togglePicker(){
+  if (!R) return;
+  const p = $("#pickbox"), show = p.hidden;
+  p.hidden = !show;
+  if (show){ rd.classList.add("ui"); $("#pickq").value = ""; drawPicker(""); $("#pickq").focus(); }
 }
 function drawDir(){ $("#dir").textContent = R.rtl ? "←" : "→"; $("#dir").title = R.rtl ? "Verso di lettura: da destra, manga (D)" : "Verso di lettura: da sinistra (D)"; $("#stage").classList.toggle("rtl", R.rtl); $("#seek").dir = $("#strip").dir = R.rtl ? "rtl" : "ltr"; }
 
@@ -151,7 +173,8 @@ const zoomAt = (s, cx, cy) => { if (scrolling()) return flow.on() && flow.zoom(s
 const scale = () => scrolling() ? flow.scale() : Z.s;
 const spread = () => { const [a, b] = [...fingers.values()]; return {d:Math.hypot(a.x-b.x, a.y-b.y), x:(a.x+b.x)/2, y:(a.y+b.y)/2}; };
 rd.addEventListener("pointerdown", e => {
-  if (e.target.closest(".rb,#end,button")) return;
+  if (e.target.closest(".rb,#end,#pickbox,button")) return;
+  if (!$("#pickbox").hidden){ $("#pickbox").hidden = true; return; }
   if (!scrolling()) rd.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if (fingers.size === 1) G = {x:e.clientX, y:e.clientY, t:Date.now(), zx:Z.x, zy:Z.y, stop:flow.moving()};
@@ -196,16 +219,19 @@ const mode = () => {
   drawButtons(); if (R.n) go(R.p);
 };
 const nightLight = () => { night = NIGHTS[(NIGHTS.indexOf(night)+1) % NIGHTS.length]; localStorage.setItem("night", night); drawButtons(); };
+const toggleOffset = () => { if (view !== "double") return; offset = !offset; localStorage.setItem("offset", offset ? "1" : "0"); drawButtons(); if (R?.n) go(R.p); };
+const toggleAutoNext = () => { autoNext = !autoNext; localStorage.setItem("autonext", autoNext ? "1" : "0"); drawButtons(); };
 const KEYS = {ArrowRight:() => turn(R.rtl && !scrolling() ? -1 : 1), ArrowLeft:() => turn(R.rtl && !scrolling() ? 1 : -1), " ":() => turn(1), PageDown:() => turn(1), PageUp:() => turn(-1),
-  Escape:() => on.close(), d:direction, m:mode, n:nightLight, b:bookmark};
+  Escape:() => !$("#pickbox").hidden ? ($("#pickbox").hidden = true) : on.close(), d:direction, m:mode, o:toggleOffset, g:togglePicker, n:nightLight, b:bookmark};
 addEventListener("keydown", e => {
   if (R && asking()){ if (e.key === "Escape") $("#ask").click(); return; }
-  if (!R || e.ctrlKey || e.metaKey || e.altKey || e.target.id === "seek" && e.key !== "Escape" || e.key === " " && e.target.matches("button")) return;
+  if (!R || e.ctrlKey || e.metaKey || e.altKey || (e.target.id === "seek" || e.target.id === "pickq") && e.key !== "Escape" || e.key === " " && e.target.matches("button")) return;
   const act = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (act){ e.preventDefault(); act(); }
 });
 rd.addEventListener("wheel", e => { if (scrolling() && !e.ctrlKey) return; if (R && Z.s > 1 && !e.ctrlKey) zoom(Z.s, Z.x-e.deltaX, Z.y-e.deltaY); else if (R && e.ctrlKey) zoomAt(scale()*Math.exp(-e.deltaY/200), e.clientX, e.clientY); e.preventDefault(); }, {passive:false});
-$("#dir").onclick = direction; $("#mode").onclick = mode; $("#night").onclick = nightLight; $("#mark").onclick = bookmark; $("#done").onclick = finish;
+$("#dir").onclick = direction; $("#mode").onclick = mode; $("#offset").onclick = toggleOffset; $("#autonext").onclick = toggleAutoNext; $("#night").onclick = nightLight; $("#mark").onclick = bookmark; $("#done").onclick = () => finish(false);
+$("#pick").onclick = togglePicker; $("#ti").onclick = togglePicker; $("#pickq").oninput = e => drawPicker(e.target.value);
 $("#prev").onclick = () => on.open(on.neighbour(-1)); $("#next").onclick = () => on.open(on.neighbour(1));
 $("#close").onclick = () => on.close();
 $("#seek").oninput = e => $("#pos").textContent = `${+e.target.value+1}/${R.n}`;

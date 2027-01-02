@@ -4,6 +4,7 @@ import * as cards from "./cards.js";
 import {cover, watch} from "./covers.js";
 import * as drive from "./drive.js";
 import {buildLibrary} from "./library.js";
+import "./catalog.js";
 import "./guide.js";
 import * as offline from "./offline.js";
 import * as paths from "./paths.js";
@@ -14,17 +15,31 @@ import * as statistics from "./statistics.js";
 import {S, boxes, changed, device, forget, open, put, setProfile, sync, useAccount} from "./store.js";
 import {$, applyStyles, ask, esc, size, toast} from "./ui.js";
 
-const Guide = globalThis.Guide;
+const Guide = globalThis.Guide, Catalog = globalThis.Catalog;
 const OWNER = "principale";  // id of the owner among the profiles of the desktop app
 const FRESH = 60e3;  // ms between two looks at Drive
 const STATES = ["in-lettura", "in-pari", "da-leggere", "in-pausa", "da-procurare", "letto", "abbandonato"];
 const order = new Intl.Collator("it", {numeric:true, sensitivity:"base"});
 let route = {tab:"home"}, query = "", lastLook = 0;
+const FILTERS = {editore:"", stato:"", decade:"", autore:"", personaggio:"", disp:"", soloFav:false, sort:localStorage.getItem("csort") || "az", mode:localStorage.getItem("cmode") || "grid"};
+const DFILTER = {q:"", onlyUnread:false, desc:false};
 
 const find = id => S.library?.find(s => s.id === id);
 const status = s => progress.status(S.progress, s);
 const voteOf = s => progress.voteOf(S.progress, s);
+const favOf = s => progress.favOf(S.progress, s);
 const stateOf = s => cards.stateOf(s, status(s));
+const toggleFav = s => { progress.setFav(S.progress, s, !favOf(s)); changed(); render(); };
+const normCard = s => {
+  const t = status(s), n = s.note || {};
+  return {id:s.id, title:s.name, tipo:n.tipo || (s.rtl ? "manga" : "marvel"), editore:n.editore || "", gruppo:s.group || "",
+    ordine:n.ordine ?? null, stato:stateOf(s), anni:n.anni || "", autori:n.autori || "", personaggi:n.personaggi || "",
+    sinossi:n.sinossi || "", voto:voteOf(s), preferito:favOf(s), progress:percent(s, t)/100, n_items:s.files.length,
+    n_done:t.done, ready:left(s, t), has_files:s.files.length > 0, missing:!!(n.mancanti || Number(n.n_mancanti) > 0),
+    added_t:n.added_t || 0, visto:Math.round((t.t || 0)/1000), next_item:t.next?.id || null, has_pos:!!t.page};
+};
+const allCards = () => (S.library || []).map(normCard);
+const goCatalog = (patch = {}) => { Object.assign(FILTERS, {editore:"", stato:"", decade:"", autore:"", personaggio:"", disp:"", soloFav:false}, patch); localStorage.setItem("tab", "catalogo"); go({tab:"catalogo"}); };
 const pathList = () => S.cards ? cards.pathStates(S.cards.snap, find, status) : [];
 const lock = () => document.documentElement.classList.toggle("lock", !!(route.series || route.file));
 
@@ -160,13 +175,13 @@ const percent = (s, t) => s.files.length ? 100*(t.next ? t.done : s.files.length
 const count = (s, t) => s.files.length ? `${t.next ? t.done : s.files.length} / ${s.files.length} file` : "";
 const bar = (s, t) => `<div class="prog"><i data-w="${percent(s, t)}"></i></div>`;
 function card(s, menu){
-  const t = status(s), n = left(s, t), idle = menu === true ? Guide.pause(Math.round(t.t/1000)) : "";
-  return `<div class="card" data-series="${esc(s.id)}" ${menu === true ? `data-menu="${esc(s.id)}"` : ""} role="button" tabindex="0">${menu === true ? `<button class="g-dots" data-dots="${esc(s.id)}" aria-label="Altre azioni" title="Altre azioni">⋯</button>` : ""}${front(s)}<div class="body"><div class="t">${esc(s.name)}</div>
+  const t = status(s), n = left(s, t), idle = menu === true ? Guide.pause(Math.round(t.t/1000)) : "", fav = favOf(s);
+  return `<article class="card" data-series="${esc(s.id)}" ${menu === true ? `data-menu="${esc(s.id)}"` : ""} role="button" tabindex="0"><button class="fav-btn ${fav ? "on" : ""}" data-fav="${esc(s.id)}" aria-label="Preferito">${fav ? "♥" : "♡"}</button>${menu === true ? `<button class="g-dots" data-dots="${esc(s.id)}" aria-label="Altre azioni" title="Altre azioni">⋯</button>` : ""}${front(s)}<div class="body"><div class="t">${esc(s.name)}</div>
     <div class="s">${t.next ? `${t.page ? "Riprendi: " : "Prossimo: "}${esc(t.next.name)}` : esc(count(s, t))}</div>${bar(s, t)}<div class="s">${count(s, t)}${n ? ` · <b>${n} da leggere</b>` : ""}</div>${idle ? `<div class="s">Ferma da ${idle}</div>` : ""}
-    ${t.next ? `<div class="act"><button class="btn pri sm" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : t.done ? "Continua" : "Inizia"}</button></div>` : ""}</div></div>`;
+    ${t.next ? `<div class="act"><button class="btn pri sm" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : t.done ? "Continua" : "Inizia"}</button></div>` : ""}</div></article>`;
 }
 const C = {
-  t:{h:"Titolo", f:s => `<b>${esc(s.name)}</b>`}, st:{h:"Stato", f:s => paths.pill(stateOf(s))},
+  t:{h:"Titolo", f:s => `<b>${favOf(s) ? '<span class="fav-star">♥</span> ' : ""}${esc(s.name)}</b>`}, st:{h:"Stato", f:s => paths.pill(stateOf(s))},
   pr:{h:"Avanzamento", f:(s, t) => `<div class="pcell">${bar(s, t)}<span class="muted">${count(s, t)}</span></div>`}, rd:{h:"Da leggere", r:1, f:(s, t) => left(s, t) || "—"},
   mi:{h:"Mancanti", f:s => esc(s.note?.mancanti)}, gr:{h:"Gruppo", f:s => esc(s.group)}, or:{h:"#", r:1, f:s => esc(s.note?.ordine ?? "—")},
   vo:{h:"Voto", f:s => "★".repeat(voteOf(s))}, go:{h:"", f:(s, t) => t.next ? `<button class="btn sm" data-read="${esc(s.id)}">Leggi</button>` : ""},
@@ -258,36 +273,76 @@ function downloads(){
 }
 
 /* --- Screens --- */
-const TABS = [["home", "Home"], ["percorsi", "Percorsi"], ["atlante", "Atlante"], ["manga", "Manga"], ["comics", "Comics"], ["serie", "Serie"], ["procurare", "Da procurare"], ["letti", "Letti"], ["tutto", "Tutto"], ["scaricati", "Scaricati"], ["statistiche", "Statistiche"]];
+const TABS = [["home", "Home"], ["catalogo", "Catalogo"], ["percorsi", "Percorsi"], ["atlante", "Atlante"], ["procurare", "Da procurare"], ["scaricati", "Scaricati"], ["statistiche", "Statistiche"]];
 const NEWS_SHOWN = 8;  // series; the others are counted
 const AHEAD = 3;  // volumes downloaded with one tap
 function tabs(){
-  const with_ = S.cards ? ["percorsi", "atlante", "manga", "comics", "procurare"] : ["serie"];
-  return TABS.filter(([k]) => ["home", "letti", "tutto", "scaricati", "statistiche", ...with_].includes(k) && (k !== "percorsi" || S.cards.snap.paths.length) && (k !== "atlante" || S.cards.snap.atlanti?.length));
+  const with_ = S.cards ? ["percorsi", "atlante", "procurare"] : [];
+  return TABS.filter(([k]) => ["home", "catalogo", "scaricati", "statistiche", ...with_].includes(k) && (k !== "percorsi" || S.cards?.snap.paths.length) && (k !== "atlante" || S.cards?.snap.atlanti?.length));
+}
+function railHTML(heading, items, {menu = false, action = ""} = {}){
+  if (!items.length) return "";
+  return `<div class="sec-hd"><h2>${heading}</h2>${action}</div><div class="rail">${items.map(s => card(s, menu)).join("")}</div>`;
 }
 const VIEWS = {
   home(list){
-    const all = S.library.map(s => [s, status(s), stateOf(s)]), shown = new Set(list), n = st => all.filter(([, , x]) => st.includes(x)).length;
-    const reading = all.filter(([s, t, st]) => shown.has(s) && t.next && (["in-lettura", "in-pari"].includes(st) || t.page && !["in-pausa", "abbandonato"].includes(st))).sort((a, b) => b[1].t-a[1].t).map(([s]) => s);
-    const queue = all.filter(([s, t, st]) => shown.has(s) && t.next && st === "da-leggere" && !reading.includes(s)).map(([s]) => s).sort((a, b) => order.compare(a.group, b.group) || place(a)-place(b));
-    const numbers = [[n(["in-lettura", "in-pari"]), "in lettura / in pari"], [n(["da-leggere"]), "da leggere"], [all.reduce((x, [s, t, st]) => x+(["in-lettura", "in-pari", "da-leggere"].includes(st) ? left(s, t) : 0), 0), "file da leggere"],
-      ...(S.cards ? [[n(["da-procurare"]), "saghe da procurare"], [S.library.reduce((x, s) => x+(Number(s.note?.n_mancanti) || 0), 0), "capitoli mancanti"]] : []), [n(["letto"]), "letti"]];
+    const cardsList = query ? Catalog.filter(allCards(), {q:query}) : allCards(), sec = Catalog.homeSections(cardsList);
+    const toSeries = l => l.map(c => find(c.id)).filter(Boolean);
+    const all = S.library.map(s => [s, status(s), stateOf(s)]), n = st => all.filter(([, , x]) => st.includes(x)).length;
+    const numbers = [[n(["in-lettura", "in-pari"]), "in lettura / in pari"], [sec.favorites.length, "preferiti ♥"], [all.reduce((x, [s, t, st]) => x+(["in-lettura", "in-pari", "da-leggere"].includes(st) ? left(s, t) : 0), 0), "file da leggere"],
+      ...(S.cards ? [[n(["da-procurare"]), "saghe da procurare"]] : []), [n(["letto"]), "letti"]];
     const steps = pathList().flatMap(p => p.nexts.map(i => [p, p.passi[i]]));
     const offer = unlinked() && !localStorage.getItem("alone") ? '<div class="callout offer"><span>Quello che leggi qui non arriva ancora a Splash sul PC. Google ti chiederà il permesso di salvare un file nel tuo Drive.</span><button class="btn sm pri" data-link="1">Collega</button><button class="btn sm" data-link="">Non ora</button></div>' : "";
+    if (query) return `${offer}<h2>Risultati per «${esc(query)}» (${cardsList.length})</h2>${cardsList.length ? `<div class="grid cat-grid">${toSeries(cardsList).map(s => card(s)).join("")}</div>` : '<div class="empty">Nessun risultato.</div>'}`;
     return `${offer}<div class="stats">${numbers.map(([v, l]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("")}</div>
-      <h2>Continua a leggere</h2>${reading.length ? `<div class="grid">${reading.map(s => card(s, true)).join("")}</div>` : '<div class="empty">Niente in corso. Scegli qualcosa dalla coda qui sotto.</div>'}
-      ${news(list)}<h2>Prossimi in coda</h2>${queue.length ? `<div class="grid">${queue.map(card).join("")}</div>` : '<div class="empty">La coda è vuota.</div>'}` +
+      ${railHTML("Continua a leggere", toSeries(sec.reading), {menu:true})}
+      ${railHTML("Preferiti ♥", toSeries(sec.favorites), {action:'<button class="btn sm ghost" data-gocat="fav">Vedi tutti ›</button>'})}
+      ${railHTML("Aggiunti di recente", toSeries(sec.recent), {action:'<button class="btn sm ghost" data-gocat="recent">Vedi tutti ›</button>'})}
+      ${news(list)}` +
       (steps.length ? `<h2>Prossimo passo nei percorsi</h2><table><thead><tr><th class="w-t">Percorso</th><th>Prossimo passo</th><th class="w-st">Stato</th><th class="w-go"></th></tr></thead><tbody>${steps.map(([p, s]) => { const h = find(s.note_id);
-        return `<tr ${h ? `data-series="${esc(h.id)}"` : ""}><td>${esc(p.nome)} <span class="faint">${p.done}/${p.tot}</span></td><td>${esc(s.titolo)}</td><td>${paths.pill(s.stato)}</td><td>${h?.files.length ? `<button class="btn sm pri" data-read="${esc(h.id)}">▶ Leggi</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : "");
+        return `<tr ${h ? `data-series="${esc(h.id)}"` : ""}><td>${esc(p.nome)} <span class="faint">${p.done}/${p.tot}</span></td><td>${esc(s.titolo)}</td><td>${paths.pill(s.stato)}</td><td>${h?.files.length ? `<button class="btn sm pri" data-read="${esc(h.id)}">▶ Leggi</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : "") +
+      `<div class="sec-hd"><h2>Sfoglia per editore</h2><button class="btn sm ghost" data-gocat="all">Catalogo ›</button></div>
+      <div class="pub-grid">${sec.publishers.map(p => `<button class="pub-card" data-gopub="${esc(p.editore)}"><b>${esc(p.editore)}</b><small>${p.available} in libreria · ${p.total} totali · ${p.read} letti</small></button>`).join("")}</div>`;
+  },
+  catalogo(){
+    const all = allCards(), fac = Catalog.facets(all), filtered = Catalog.sort(Catalog.filter(all, {...FILTERS, q:query}), FILTERS.sort);
+    const opt = (l, cur, lab) => `<option value="">${lab}</option>` + l.map(x => `<option value="${esc(x.value)}" ${cur === x.value ? "selected" : ""}>${esc(x.value)} (${x.count})</option>`).join("");
+    const active = [
+      FILTERS.editore && ["editore", `Editore: ${FILTERS.editore}`], FILTERS.stato && ["stato", `Stato: ${paths.NAMES[FILTERS.stato] || FILTERS.stato}`],
+      FILTERS.decade && ["decade", `Decade: ${FILTERS.decade}`], FILTERS.personaggio && ["personaggio", `Personaggio: ${FILTERS.personaggio}`],
+      FILTERS.autore && ["autore", `Autore: ${FILTERS.autore}`], FILTERS.disp === "in-libreria" && ["disp", "In libreria"],
+      FILTERS.soloFav && ["soloFav", "Preferiti ♥"],
+    ].filter(Boolean);
+    const rows = filtered.map(c => find(c.id)).filter(Boolean);
+    return `<div class="fbar">
+        <select id="fPub" aria-label="Editore">${opt(fac.editori, FILTERS.editore, "Editore")}</select>
+        <select id="fStato" aria-label="Stato">${opt(fac.stati, FILTERS.stato, "Stato")}</select>
+        <select id="fDec" aria-label="Decade">${opt(fac.decadi, FILTERS.decade, "Decade")}</select>
+        <select id="fPers" aria-label="Personaggio">${opt(fac.personaggi.slice(0, 80), FILTERS.personaggio, "Personaggio")}</select>
+        <select id="fAut" aria-label="Autore">${opt(fac.autori.slice(0, 80), FILTERS.autore, "Autore")}</select>
+        <button class="fchip ${FILTERS.disp === "in-libreria" ? "on" : ""}" id="fAvail">In libreria (${fac.disponibili})</button>
+        <button class="fchip fav ${FILTERS.soloFav ? "on" : ""}" id="fFav">♥ Preferiti (${fac.preferiti})</button>
+        <div class="fbar-right">
+          <select id="fSort" aria-label="Ordina">
+            <option value="az" ${FILTERS.sort === "az" ? "selected" : ""}>A–Z</option>
+            <option value="recenti" ${FILTERS.sort === "recenti" ? "selected" : ""}>Aggiunti di recente</option>
+            <option value="visto" ${FILTERS.sort === "visto" ? "selected" : ""}>Letti di recente</option>
+            <option value="anno-desc" ${FILTERS.sort === "anno-desc" ? "selected" : ""}>Anno ↓</option>
+            <option value="anno-asc" ${FILTERS.sort === "anno-asc" ? "selected" : ""}>Anno ↑</option>
+            <option value="voto" ${FILTERS.sort === "voto" ? "selected" : ""}>Voto ★</option>
+            <option value="avanzamento" ${FILTERS.sort === "avanzamento" ? "selected" : ""}>Avanzamento</option>
+            <option value="gruppo" ${FILTERS.sort === "gruppo" ? "selected" : ""}>Gruppo</option>
+          </select>
+          <button class="btn sm ${FILTERS.mode === "grid" ? "on" : ""}" data-cmode="grid">▦</button>
+          <button class="btn sm ${FILTERS.mode === "list" ? "on" : ""}" data-cmode="list">☰</button>
+        </div>
+      </div>
+      <div class="fmeta"><span><b>${rows.length}</b> su ${all.length}</span>${active.map(([k, l]) => `<button class="active-chip" data-clearf="${esc(k)}">${esc(l)} ✕</button>`).join("")}${active.length ? '<button class="btn sm ghost" id="fReset">Azzera</button>' : ""}</div>` +
+      (!rows.length ? '<div class="empty">Nessun risultato.</div>' : FILTERS.mode === "grid" ? `<div class="grid cat-grid">${rows.map(s => card(s)).join("")}</div>` : table(rows, ["t", "gr", "st", "pr", "vo", "go"]));
   },
   percorsi: () => paths.view(pathList().filter(p => !query || `${p.nome} ${p.passi.map(s => s.titolo).join(" ")}`.toLowerCase().includes(query)), find),
   atlante: () => Guide.view(guideContext()),
-  manga: list => grouped(list.filter(s => s.note && manga(s)).sort(byName), stateOf, ["t", "pr", "rd", "mi", "vo", "go"], (a, b) => STATES.indexOf(a)-STATES.indexOf(b), paths.pill),
-  comics: list => `<p class="muted">Raggruppate per gruppo e ordinate per “#”. Per l'ordine tra saghe diverse guarda i Percorsi.</p>` + grouped(list.filter(s => !s.note || !manga(s)).sort((a, b) => place(a)-place(b) || byName(a, b)), s => s.group || "—", ["or", "t", "st", "pr", "vo", "go"]),
-  serie: list => grouped(list, s => s.group || "—", ["t", "st", "pr", "go"]),
   procurare: list => table(list.filter(s => s.note && (s.note.stato === "da-procurare" || Number(s.note.n_mancanti) > 0)).sort((a, b) => (b.note.n_mancanti || 0)-(a.note.n_mancanti || 0)), ["t", "st", "mi"]),
-  letti: list => grouped(list.filter(s => stateOf(s) === "letto").sort((a, b) => voteOf(b)-voteOf(a) || byName(a, b)), s => manga(s) ? "Manga" : "Comics", ["t", "gr", "vo", "pr"]),
-  tutto: list => table([...list].sort(byName), ["t", "gr", "st", "pr", "go"]),
   scaricati: downloads,
   statistiche: () => statistics.view(find, stateOf),
 };
@@ -299,13 +354,29 @@ function render(){
   $("#tabs").innerHTML = shown.map(([k, l]) => `<button data-tab="${k}" class="${k === route.tab ? "on" : ""}">${l}</button>`).join("");
   const strip = $("#tabs"), on = $("#tabs .on");  // on a phone the tabs are wider than the screen
   if (on.offsetLeft < strip.scrollLeft || on.offsetLeft+on.offsetWidth > strip.scrollLeft+strip.clientWidth) strip.scrollLeft = on.offsetLeft-strip.clientWidth/2;
-  app.innerHTML = VIEWS[route.tab](S.library.filter(s => !query || `${s.name} ${s.group}`.toLowerCase().includes(query)));
+  const matched = query ? Catalog.filter(allCards(), {q:query}).map(c => find(c.id)).filter(Boolean) : S.library;
+  app.innerHTML = VIEWS[route.tab](matched);
   applyStyles(app); watch(app);
+  if (route.tab === "catalogo") bindCatalog(app);
   if (route.tab === "percorsi") paths.bind();
   if (route.tab === "atlante") Guide.bind(app);
   if (route.tab === "statistiche") statistics.draw();
   scrollTo(0, y);
   drawDrawer();
+}
+function bindCatalog(app){
+  const set = (k, v) => { FILTERS[k] = v; render(); };
+  $("#fPub").onchange = e => set("editore", e.target.value);
+  $("#fStato").onchange = e => set("stato", e.target.value);
+  $("#fDec").onchange = e => set("decade", e.target.value);
+  $("#fPers").onchange = e => set("personaggio", e.target.value);
+  $("#fAut").onchange = e => set("autore", e.target.value);
+  $("#fAvail").onclick = () => set("disp", FILTERS.disp === "in-libreria" ? "" : "in-libreria");
+  $("#fFav").onclick = () => set("soloFav", !FILTERS.soloFav);
+  $("#fSort").onchange = e => { FILTERS.sort = e.target.value; localStorage.setItem("csort", FILTERS.sort); render(); };
+  app.querySelectorAll("[data-cmode]").forEach(b => { b.onclick = () => { FILTERS.mode = b.dataset.cmode; localStorage.setItem("cmode", FILTERS.mode); render(); }; });
+  app.querySelectorAll("[data-clearf]").forEach(b => { b.onclick = () => set(b.dataset.clearf, b.dataset.clearf === "soloFav" ? false : ""); });
+  if ($("#fReset")) $("#fReset").onclick = () => goCatalog({});
 }
 /* Redraw after news from Drive, unless somebody is reading. */
 const redraw = () => { if (!reader.reading()) render(); };
@@ -318,22 +389,33 @@ function drawDrawer(){
   if (!s) return;
   const t = status(s), n = s.note, top = box.scrollTop, state = stateOf(s), vote = voteOf(s), marks = progress.bookmarks(S.progress, s), all = pathList(), mine = all.filter(p => p.passi.some(x => x.note_id === s.id));
   const after = mine.flatMap(p => { const me = p.passi.find(x => x.note_id === s.id), k = p.passi.indexOf(me); return (p.corsie.length ? p.passi.filter(x => x.dopo.includes(me.id)) : p.passi.slice(k+1, k+2)).map(x => [p, x]); });
-  const recaps = recapsOf(s), idle = Guide.pause(Math.round(t.t/1000));
+  const recaps = recapsOf(s), idle = Guide.pause(Math.round(t.t/1000)), fav = favOf(s);
   const ahead = t.next ? s.files.slice(s.files.indexOf(t.next)).filter(f => !progress.isDone(S.progress, f.id) && !offline.list()[f.id]).slice(0, AHEAD) : [];
+  const fileItems = s.files.map(f => ({id:f.id, key:f.id, name:f.name, done:!t.next || progress.isDone(S.progress, f.id), file:f}));
+  const shownFiles = Catalog.filterItems(fileItems, DFILTER);
+  const rel = Catalog.related(normCard(s), allCards(), all, 6).map(r => find(r.card.id)).filter(Boolean);
+  const chips = [
+    ...Catalog.list(n?.autori).map(a => `<button class="chip" data-faut="${esc(a)}">${esc(a)}</button>`),
+    ...Catalog.list(n?.personaggi).map(p => `<button class="chip" data-fpers="${esc(p)}">${esc(p)}</button>`),
+  ].join("");
   box.innerHTML = `<div class="dhero"><div class="bd">${front(s)}</div><button class="btn sm ghost" id="dClose" title="Chiudi (Esc)">✕</button>${front(s)}<div class="dmeta">
       <div class="faint">${esc([...new Set([n && (n.editore || (manga(s) ? "Manga" : n.tipo)), s.group].filter(Boolean))].join(" · "))}</div><h3>${esc(s.name)}</h3><div>${paths.pill(state)}</div>${bar(s, t)}<small>${count(s, t)}${vote ? ` · ${"★".repeat(vote)}` : ""}</small></div></div>
-    <div class="db"><div class="acts">${t.next ? `<button class="btn pri" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : "Leggi"}: ${esc(t.next.name)}</button>` : ""}${ahead.length ? `<button class="btn" id="dAhead" title="Per leggerli senza rete">⤓ ${ahead.length === 1 ? "Scarica il prossimo" : `Prossimi ${ahead.length}`} (${size(ahead.reduce((x, f) => x+f.size, 0))})</button>` : ""}${t.started && s.files.length ? '<button class="btn ghost" id="dReset">↺ Ricomincia da capo</button>' : ""}</div>
+    <div class="db"><div class="acts">${t.next ? `<button class="btn pri" data-read="${esc(s.id)}">▶ ${t.page ? "Riprendi" : "Leggi"}: ${esc(t.next.name)}</button>` : ""}<button class="btn fav ${fav ? "on" : ""}" id="dFav">${fav ? "♥ Preferito" : "♡ Preferiti"}</button>${ahead.length ? `<button class="btn" id="dAhead" title="Per leggerli senza rete">⤓ ${ahead.length === 1 ? "Scarica il prossimo" : `Prossimi ${ahead.length}`} (${size(ahead.reduce((x, f) => x+f.size, 0))})</button>` : ""}${t.started && s.files.length ? '<button class="btn ghost" id="dReset">↺ Ricomincia da capo</button>' : ""}</div>
+    ${n?.sinossi ? `<p class="syn">${esc(n.sinossi)}</p>` : ""}
+    ${chips ? `<div class="chips">${chips}</div>` : ""}
     ${recaps.length ? `<div class="callout"><b>Dove eravamo rimasti</b>${idle ? `: ferma da ${idle}` : ""} <button class="btn sm" id="dRecap">↺ Riassunto</button></div>` : idle && t.next && t.started ? `<div class="callout">Ferma da ${idle}.</div>` : ""}
     ${aboutCard(s)}
     <div class="form"><label for="dState">Stato</label><select class="in" id="dState">${choices(s, state).map(k => `<option value="${k}" ${k === state ? "selected" : ""}>${paths.NAMES[k]}</option>`).join("")}</select>
       <label>Voto</label><div class="stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${vote >= i ? "on" : ""}" aria-label="${i} su 5">★</button>`).join("")}</div></div>
     ${n?.mancanti ? `<div class="callout">Mancano: <b>${esc(n.mancanti)}</b></div>` : ""}${s.other ? `<div class="callout">Altri ${s.other} file sono in formati che qui non si aprono (PDF, CBR, pagine web).</div>` : ""}
     ${after.length ? `<div class="callout">Dopo questa, nei percorsi:${after.map(([p, x]) => `<div>→ <b>${esc(x.titolo)}</b> <span class="faint">(${esc(p.nome)})</span> ${paths.pill(x.stato)}</div>`).join("")}</div>` : ""}
-    ${s.files.length ? `<h2>File (${t.next ? t.done : s.files.length}/${s.files.length} letti)</h2><div class="files">${s.files.map(f => { const done = !t.next || progress.isDone(S.progress, f.id), o = offline.list()[f.id];
+    ${s.files.length ? `<h2>File (${t.next ? t.done : s.files.length}/${s.files.length} letti)</h2><div class="ifilter"><input type="search" id="dItemQ" placeholder="Filtra albi…" value="${esc(DFILTER.q)}"><button class="btn sm ${DFILTER.onlyUnread ? "pri" : ""}" id="dUnread">Da leggere</button><button class="btn sm" id="dDesc">${DFILTER.desc ? "↓" : "↑"}</button></div><div class="files">${shownFiles.map(({file:f, done}) => { const o = offline.list()[f.id];
       return `<div data-file="${esc(f.id)}" title="${esc(f.name)}"><span class="${done ? "ok" : f === t.next ? "nx" : "faint"}">${done ? "✓" : f === t.next ? "▶" : "·"}</span><span class="nm">${esc(f.name)}${f === t.next && t.page ? ` <span class="faint">pagina ${t.page+1}</span>` : ""}</span>${o ? `<span class="faint" title="Scaricato in questo browser">⤓${offline.saved(f.id) ? "" : ` ${Math.floor(100*o.got/o.size)}%`}</span>` : ""}<span class="fa"><button data-keep>${o ? "rimuovi" : "scarica"}</button><button data-mark="1">letto fin qui</button><button data-mark="0">non letto da qui</button></span><button class="more" data-more aria-label="Altro">⋯</button></div>`; }).join("")}</div>` : ""}
     ${marks.length ? `<h2>Segnalibri</h2><div class="files">${marks.map((b, i) => `<div data-bookmark="${i}"><span class="bm">🔖</span><span class="nm">${esc(s.files.find(f => f.id === b.file).name)} · p. ${b.page+1}${b.text ? ` <span class="faint">— ${esc(b.text)}</span>` : ""}</span><button class="more keep" data-unmark="${i}" aria-label="Rimuovi segnalibro">✕</button></div>`).join("")}</div>` : ""}
-    ${mine.length ? `<h2>Percorsi</h2>${mine.map(p => `<div class="muted">• ${esc(p.nome)}</div>`).join("")}` : ""}</div>`;
+    ${mine.length ? `<h2>Percorsi</h2>${mine.map(p => `<div class="muted">• ${esc(p.nome)}</div>`).join("")}` : ""}
+    ${rel.length ? `<h2>Serie correlate</h2><div class="rail">${rel.map(r => card(r)).join("")}</div>` : ""}</div>`;
   applyStyles(box); watch(box); box.scrollTop = top;
+  if ($("#dItemQ")) $("#dItemQ").oninput = e => { DFILTER.q = e.target.value; drawDrawer(); const inp = $("#dItemQ"); if (inp){ inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
 }
 
 /* --- Navigation --- */
@@ -361,6 +443,7 @@ const openFile = f => go({...route, file:f.id, page:undefined}, true);
 reader.setup({
   close: () => history.back(),
   subtitle: id => find(id).name,
+  items(id){ const s = find(id), t = s && status(s); return (s?.files || []).map(f => ({id:f.id, name:f.name, done:!t.next || progress.isDone(S.progress, f.id), file:f})); },
   neighbour(d){ const l = find(route.series)?.files || []; return l[l.findIndex(f => f.id === route.file)+d]; },
   open: openFile,
   // the route may already be another one when the reader hands over the last page
@@ -422,8 +505,11 @@ $("#account").onclick = async () => {
 };
 $("#scrim").onclick = () => history.back();
 $("#app").addEventListener("click", e => {
-  const t = e.target.closest("[data-g],[data-dots],[data-link],[data-read],[data-mapmode],[data-resume],[data-clean],[data-drop],[data-open],[data-series]");
+  const t = e.target.closest("[data-fav],[data-gocat],[data-gopub],[data-g],[data-dots],[data-link],[data-read],[data-mapmode],[data-resume],[data-clean],[data-drop],[data-open],[data-series]");
   if (!t || !S.library) return;
+  if (t.dataset.fav){ e.stopPropagation(); return toggleFav(find(t.dataset.fav)); }
+  if (t.dataset.gocat){ return goCatalog(t.dataset.gocat === "fav" ? {soloFav:true} : t.dataset.gocat === "recent" ? {sort:"recenti"} : {}); }
+  if (t.dataset.gopub){ return goCatalog({editore:t.dataset.gopub}); }
   if (t.dataset.g) return guideAct(t.dataset.g);
   if (t.dataset.dots){ const r = t.getBoundingClientRect(); return cardMenu(find(t.dataset.dots), r.left, r.bottom+4); }
   if ("resume" in t.dataset) return offline.resume();
@@ -438,8 +524,15 @@ $("#app").addEventListener("click", e => {
 });
 $("#app").addEventListener("contextmenu", e => { const c = e.target.closest("[data-menu]"); if (c && S.library){ e.preventDefault(); cardMenu(find(c.dataset.menu), e.clientX, e.clientY); } });
 $("#drawer").addEventListener("click", async e => {
-  const t = e.target.closest("[data-g],#dRecap,#dClose,#dReset,#dAhead,[data-keep],[data-read],[data-star],[data-unmark],[data-bookmark],[data-mark],[data-more],[data-file]"), s = find(route.series);
+  const t = e.target.closest("[data-fav],[data-series],[data-faut],[data-fpers],#dFav,#dUnread,#dDesc,[data-g],#dRecap,#dClose,#dReset,#dAhead,[data-keep],[data-read],[data-star],[data-unmark],[data-bookmark],[data-mark],[data-more],[data-file]"), s = find(route.series);
   if (!t || !s) return;
+  if (t.dataset.fav){ e.stopPropagation(); return toggleFav(find(t.dataset.fav)); }
+  if (t.dataset.series){ return go({...route, series:t.dataset.series}); }
+  if (t.dataset.faut){ return goCatalog({autore:t.dataset.faut}); }
+  if (t.dataset.fpers){ return goCatalog({personaggio:t.dataset.fpers}); }
+  if (t.id === "dFav"){ return toggleFav(s); }
+  if (t.id === "dUnread"){ DFILTER.onlyUnread = !DFILTER.onlyUnread; return drawDrawer(); }
+  if (t.id === "dDesc"){ DFILTER.desc = !DFILTER.desc; return drawDrawer(); }
   if (t.dataset.g) return guideAct(t.dataset.g);
   if (t.id === "dRecap") return showRecaps(s);
   if (t.id === "dClose") return history.back();

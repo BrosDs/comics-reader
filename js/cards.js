@@ -14,7 +14,7 @@ function pageOf(n){ const pos = String(n.posizione || ""), cut = pos.lastIndexOf
 const order = new Intl.Collator("it", {numeric:true, sensitivity:"base"});
 
 /** The same data without any trace of who read what. */
-export const anonymous = snap => ({...snap, ricevuti:{}, stati:{}, statistiche:{}, profili:[], notes:snap.notes.map(n => ({...n, stato:n.stato === "da-procurare" ? n.stato : "da-leggere", letto_fino_a:0, letto_vol:0, posizione:"", voto:null, segnalibri:[], visto:0}))});
+export const anonymous = snap => ({...snap, ricevuti:{}, stati:{}, statistiche:{}, profili:[], notes:snap.notes.map(n => ({...n, stato:n.stato === "da-procurare" ? n.stato : "da-leggere", letto_fino_a:0, letto_vol:0, posizione:"", voto:null, preferito:false, segnalibri:[], visto:0}))});
 
 /** The data as a profile of the desktop app sees them, with what other devices have read and the PC does not know yet:
     `boxes` are the queues of all devices, this one included. */

@@ -21,7 +21,7 @@
 <header id="head" hidden>
   <div class="bar">
     <div class="logo"><img src="icons/icon-180.png" alt="" width="26" height="26"><span>Comics Reader</span></div>
-    <input class="search" id="q" type="search" placeholder="Cerca serie, saga, gruppo…  ( / )" autocomplete="off">
+    <input class="search" id="q" type="search" placeholder="Cerca titolo, autore, personaggio, anno…  ( / )" autocomplete="off">
     <button class="btn" id="scan" title="Cerca nuovi volumi su Google Drive">⟳<span> Aggiorna</span></button>
     <button class="btn" id="account" title="Account e cartella">☰</button>
     <button class="btn ghost" id="theme"></button>
@@ -37,10 +37,13 @@
   <div id="stage"><img id="img" alt="" draggable="false"><img id="img2" alt="" draggable="false"></div>
   <div id="flow" hidden></div>
   <div id="wait"></div>
-  <div class="rb" id="top"><button class="btn sm" id="close" title="Chiudi (Esc)">✕</button><div class="ti"><b id="name"></b><span id="sub"></span></div>
+  <div class="rb" id="top"><button class="btn sm" id="close" title="Chiudi (Esc)">✕</button><div class="ti" id="ti" title="Cambia volume (G)"><b id="name"></b><span id="sub"></span></div>
+    <button class="btn sm" id="pick" title="Elenco volumi (G)">☰</button>
     <button class="btn sm" id="prev" title="Volume precedente">⏮</button><button class="btn sm" id="next" title="Volume successivo">⏭</button>
-    <button class="btn sm" id="mode"></button><button class="btn sm" id="dir"></button><button class="btn sm" id="night" title="Luce notturna (N)"></button>
+    <button class="btn sm" id="mode"></button><button class="btn sm" id="offset" title="Doppia pagina: copertina singola o accoppiata (O)">⊞</button><button class="btn sm" id="dir"></button><button class="btn sm" id="night" title="Luce notturna (N)"></button>
+    <button class="btn sm" id="autonext" title="Passa automaticamente al prossimo volume a fine scorrimento">↦</button>
     <button class="btn sm pri" id="done" title="Segna come letto e passa al successivo">✓<span> Finito</span></button></div>
+  <div id="pickbox" hidden><input type="search" id="pickq" placeholder="Filtra volumi…"><div id="picklist"></div></div>
   <div id="bar"><i></i></div>
   <div class="rb" id="bot"><div id="strip"></div><input type="range" id="seek" min="0" aria-label="Pagina"><span id="pos"></span>
     <button class="btn sm" id="mark" aria-label="Segnalibro"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M2 1.5h10v13l-5-3.6-5 3.6z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button></div>
